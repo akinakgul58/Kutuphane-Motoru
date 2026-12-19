@@ -13,10 +13,11 @@
 #define BOOKS_FILE "data/books.csv"
 #define RELATIONS_FILE "data/relations.csv"
 #define MEMBERS_FILE "data/members.csv"
+#define RESERVATIONS_FILE "data/reservations.csv"
 #define MAX_MEMBERS 100
 
 static void read_line(char *buf, size_t size) {
-    if (fgets(buf, size, stdin) != NULL) {
+    if (size > 0 && fgets(buf, (int)size, stdin) != NULL) {
         size_t len = strlen(buf);
         while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r')) {
             buf[len - 1] = '\0';
@@ -135,9 +136,10 @@ int main(void) {
     int member_count = csv_load_members(MEMBERS_FILE, members, MAX_MEMBERS);
     int loaded_books = csv_load_books(BOOKS_FILE, &avl_root, trie_root);
     int loaded_rels = csv_load_relations(RELATIONS_FILE, graph);
+    int loaded_res = csv_load_reservations(RESERVATIONS_FILE, &res_queue);
 
-    printf("Sistem baslatildi: %d kitap, %d iliski kenari, %d uye yuklendi.\n",
-           loaded_books, loaded_rels, member_count);
+    printf("Sistem baslatildi: %d kitap, %d iliski kenari, %d uye, %d rezervasyon yuklendi.\n",
+           loaded_books, loaded_rels, member_count, loaded_res);
 
     Member active_member;
     if (!auth_menu(members, &member_count, &active_member)) {
@@ -179,6 +181,7 @@ int main(void) {
             csv_save_books(BOOKS_FILE, avl_root);
             csv_save_relations(RELATIONS_FILE, graph);
             csv_save_members(MEMBERS_FILE, members, member_count);
+            csv_save_reservations(RESERVATIONS_FILE, &res_queue);
             printf("Veriler CSV dosyalarina kaydedildi. Cikis yapiliyor...\n");
             running = 0;
         } else if (choice == 1) {
@@ -207,6 +210,10 @@ int main(void) {
             }
             int target_year = read_int("Aranacak Yayin Yili: ");
             Book **arr = (Book **)malloc(sizeof(Book *) * (size_t)n);
+            if (arr == NULL) {
+                printf("Bellek ayrilamadi.\n");
+                continue;
+            }
             int idx = 0;
             avl_to_array(avl_root, arr, &idx);
             merge_sort_by_year(arr, 0, n - 1);
@@ -234,6 +241,10 @@ int main(void) {
             int s_choice = read_int("Siralama turu: ");
 
             Book **arr = (Book **)malloc(sizeof(Book *) * (size_t)n);
+            if (arr == NULL) {
+                printf("Bellek ayrilamadi.\n");
+                continue;
+            }
             int idx = 0;
             avl_to_array(avl_root, arr, &idx);
 
@@ -269,6 +280,7 @@ int main(void) {
                     printf("Bu kitap icin zaten bekleme kuyrugundasiniz.\n");
                 } else {
                     queue_enqueue(&res_queue, b->id, active_member.id);
+                    csv_save_reservations(RESERVATIONS_FILE, &res_queue);
                     printf("Kitap su an baska uyede. Bekleme kuyruguna (FIFO) eklendiniz!\n");
                 }
             }
@@ -298,6 +310,7 @@ int main(void) {
                     printf("'%s' basariyla iade edildi ve rafa eklendi.\n", b->title);
                 }
                 csv_save_books(BOOKS_FILE, avl_root);
+                csv_save_reservations(RESERVATIONS_FILE, &res_queue);
             }
         } else if (choice == 8) {
             queue_print(&res_queue);
@@ -369,7 +382,7 @@ int main(void) {
 
                 avl_root = avl_delete(avl_root, id, &deleted_copy, &deleted);
                 if (deleted) {
-                    trie_remove(trie_root, old_title);
+                    trie_remove(trie_root, old_title, deleted_copy.id);
                     stack_push(&undo_stack, deleted_copy);
                     csv_save_books(BOOKS_FILE, avl_root);
                     printf("'%s' silindi ve Undo yiginina (Stack) yedeklendi.\n", deleted_copy.title);
@@ -395,6 +408,10 @@ int main(void) {
                 continue;
             }
             Book **arr = (Book **)malloc(sizeof(Book *) * (size_t)n);
+            if (arr == NULL) {
+                printf("Bellek ayrilamadi.\n");
+                continue;
+            }
             int idx = 0;
             avl_to_array(avl_root, arr, &idx);
             quick_sort_by_overdue(arr, 0, n - 1);

@@ -14,7 +14,7 @@ void print_complexity_table(void) {
     printf("%-22s | %-18s | %-18s | %-16s\n", "Veri Yapisi/Algoritma", "Operasyon", "Zaman (Ortalama)", "Uzay (Space)");
     printf("----------------------------------------------------------------------------\n");
     printf("%-22s | %-18s | %-18s | %-16s\n", "AVL Tree", "Insert/Search/Del", "O(log n)", "O(n)");
-    printf("%-22s | %-18s | %-18s | %-16s\n", "Trie (Prefix Tree)", "Insert/PrefixSrch", "O(L) (L=uzunluk)", "O(N * L * 128)");
+    printf("%-22s | %-18s | %-18s | %-16s\n", "Trie (Prefix Tree)", "Insert/PrefixSrch", "O(L) (L=uzunluk)", "O(N * L * 256)");
     printf("%-22s | %-18s | %-18s | %-16s\n", "Undo Stack (Linked)", "Push / Pop", "O(1) / O(1)", "O(k) (k=silinen)");
     printf("%-22s | %-18s | %-18s | %-16s\n", "FIFO Queue (Linked)", "Enqueue / Dequeue", "O(1) / O(1)", "O(m) (m=bekleyen)");
     printf("%-22s | %-18s | %-18s | %-16s\n", "Graph (Adj. List)", "BFS Shortest Path", "O(V + E)", "O(V + E)");
@@ -36,7 +36,14 @@ static void run_single_size_benchmark(int n) {
     queue_init(&queue);
 
     Book *raw = (Book *)malloc(sizeof(Book) * (size_t)n);
-    if (raw == NULL) {
+    if (raw == NULL || trie == NULL || graph == NULL) {
+        free(raw);
+        if (graph != NULL) {
+            graph_free(graph);
+        }
+        if (trie != NULL) {
+            trie_free(trie);
+        }
         return;
     }
 
@@ -76,6 +83,18 @@ static void run_single_size_benchmark(int n) {
     int count = avl_count(avl);
     Book **arr1 = (Book **)malloc(sizeof(Book *) * (size_t)count);
     Book **arr2 = (Book **)malloc(sizeof(Book *) * (size_t)count);
+    if (arr1 == NULL || arr2 == NULL) {
+        free(arr1);
+        free(arr2);
+        free(raw);
+        stack_free(&stack);
+        queue_free(&queue);
+        graph_free(graph);
+        trie_free(trie);
+        avl_free(avl);
+        return;
+    }
+
     int idx = 0;
     avl_to_array(avl, arr1, &idx);
     memcpy(arr2, arr1, sizeof(Book *) * (size_t)count);
@@ -115,6 +134,17 @@ static void run_single_size_benchmark(int n) {
         graph_add_edge(graph, i, i + 1, (i % 5) + 1);
     }
     int *path = (int *)malloc(sizeof(int) * (size_t)n);
+    if (path == NULL) {
+        free(arr1);
+        free(arr2);
+        free(raw);
+        stack_free(&stack);
+        queue_free(&queue);
+        graph_free(graph);
+        trie_free(trie);
+        avl_free(avl);
+        return;
+    }
     int plen = 0;
 
     t0 = clock();

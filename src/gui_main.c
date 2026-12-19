@@ -3,9 +3,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <ctype.h>
 #include <time.h>
 #include <math.h>
+#include <limits.h>
 #include "book.h"
 #include "avl.h"
 #include "trie.h"
@@ -17,15 +17,26 @@
 #define BOOKS_FILE "data/books.csv"
 #define RELATIONS_FILE "data/relations.csv"
 #define MEMBERS_FILE "data/members.csv"
+#define RESERVATIONS_FILE "data/reservations.csv"
 #define MAX_MEMBERS 100
 #define MAX_STYLED_BTNS 32
 #define PI_VAL 3.14159265358979323846
+
+#define VIEW_LOGIN     0
+#define VIEW_REGISTER  1
+#define VIEW_DASHBOARD 2
 
 #define IDC_LOGIN_USER      101
 #define IDC_LOGIN_PASS      102
 #define IDC_BTN_LOGIN       103
 #define IDC_BTN_REGISTER    104
 #define IDC_BTN_LOGIN_THEME 105
+
+#define IDC_REG_USER        111
+#define IDC_REG_PASS        112
+#define IDC_REG_PASS2       113
+#define IDC_BTN_REG_SUBMIT  114
+#define IDC_BTN_REG_BACK    115
 
 #define IDC_BTN_LOGOUT      201
 #define IDC_BTN_THEME       202
@@ -75,7 +86,7 @@ static BookGraph *g_graph = NULL;
 static Member g_members[MAX_MEMBERS];
 static int g_member_count = 0;
 static Member g_active_member;
-static int g_is_logged_in = 0;
+static int g_current_view = VIEW_LOGIN;
 static int g_dark_mode = 0;
 
 static HFONT g_font_ui = NULL;
@@ -99,6 +110,9 @@ static int g_btn_style_count = 0;
 static HWND g_login_controls[12];
 static int g_login_ctrl_count = 0;
 
+static HWND g_register_controls[14];
+static int g_register_ctrl_count = 0;
+
 static HWND g_dash_controls[40];
 static int g_dash_ctrl_count = 0;
 
@@ -106,6 +120,7 @@ static HWND g_admin_controls[16];
 static int g_admin_ctrl_count = 0;
 
 static HWND hLoginTitle, hLoginSub, hLblUser, hEditUser, hLblPass, hEditPass, hBtnLogin, hBtnReg, hBtnLoginTheme, hLoginHint;
+static HWND hRegTitle, hRegSub, hLblRegUser, hEditRegUser, hLblRegPass, hEditRegPass, hLblRegPass2, hEditRegPass2, hBtnRegSubmit, hBtnRegBack, hRegHint;
 static HWND hBtnLogout, hBtnTheme, hBtnBench;
 static HWND hLblTrie, hEditTrie, hLblAvl, hEditAvl, hBtnAvl, hLblYear, hEditYear, hBtnYear, hLblSort, hComboSort, hBtnShowAll;
 static HWND hListBooks;
@@ -190,6 +205,7 @@ static void handle_draw_button(LPDRAWITEMSTRUCT dis, COLORREF parent_bg) {
     COLORREF fg = st ? st->fg_color : RGB(255, 255, 255);
 
     int is_pressed = (dis->itemState & ODS_SELECTED) != 0;
+    int is_focused = (dis->itemState & ODS_FOCUS) != 0;
     int is_hovered = (dis->hwndItem == g_hovered_btn);
 
     COLORREF active_bg = bg;
@@ -209,9 +225,19 @@ static void handle_draw_button(LPDRAWITEMSTRUCT dis, COLORREF parent_bg) {
     RECT rc = dis->rcItem;
     draw_round_card(dis->hDC, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, active_bg, active_bg, 10);
 
+    SetBkMode(dis->hDC, TRANSPARENT);
+    if (is_focused) {
+        HPEN fpen = CreatePen(PS_DOT, 1, RGB(255, 255, 255));
+        HGDIOBJ old_p = SelectObject(dis->hDC, fpen);
+        HGDIOBJ old_b = SelectObject(dis->hDC, GetStockObject(NULL_BRUSH));
+        RoundRect(dis->hDC, rc.left + 3, rc.top + 3, rc.right - 3, rc.bottom - 3, 6, 6);
+        SelectObject(dis->hDC, old_b);
+        SelectObject(dis->hDC, old_p);
+        DeleteObject(fpen);
+    }
+
     char text[128];
     GetWindowTextA(dis->hwndItem, text, sizeof(text));
-    SetBkMode(dis->hDC, TRANSPARENT);
     SetTextColor(dis->hDC, fg);
     DrawTextA(dis->hDC, text, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
@@ -239,7 +265,7 @@ static void set_status(const char *msg) {
 }
 
 static void refresh_kpi_area(void) {
-    if (g_hwnd_main != NULL && g_is_logged_in) {
+    if (g_hwnd_main != NULL && g_current_view == VIEW_DASHBOARD) {
         RECT rc = {0, 0, 1060, 155};
         InvalidateRect(g_hwnd_main, &rc, TRUE);
     }
@@ -254,6 +280,15 @@ static int get_next_book_id(AVLNode *root) {
         curr = curr->right;
     }
     return curr->data.id + 1;
+}
+
+static const char *find_member_name(int member_id) {
+    for (int i = 0; i < g_member_count; i++) {
+        if (g_members[i].id == member_id) {
+            return g_members[i].username;
+        }
+    }
+    return "?";
 }
 
 static void compute_library_stats(int *total, int *on_shelf, int *borrowed, int *overdue) {
@@ -365,24 +400,6 @@ static void refresh_book_list(void) {
     refresh_kpi_area();
 }
 
-static void collect_trie_books(TrieNode *node, Book **out_arr, int *count, int max_count) {
-    if (node == NULL || *count >= max_count) {
-        return;
-    }
-    if (node->is_end_of_word) {
-        Book *b = avl_search(g_avl_root, node->book_id);
-        if (b != NULL) {
-            out_arr[*count] = b;
-            (*count)++;
-        }
-    }
-    for (int i = 0; i < TRIE_CHARS; i++) {
-        if (node->children[i] != NULL) {
-            collect_trie_books(node->children[i], out_arr, count, max_count);
-        }
-    }
-}
-
 static void handle_trie_live_search(void) {
     char prefix[MAX_TITLE];
     GetWindowTextA(hEditTrie, prefix, sizeof(prefix));
@@ -392,37 +409,39 @@ static void handle_trie_live_search(void) {
         return;
     }
 
-    TrieNode *curr = g_trie_root;
-    for (size_t i = 0; prefix[i] != '\0'; i++) {
-        unsigned char idx = (unsigned char)tolower((unsigned char)prefix[i]);
-        if (idx >= TRIE_CHARS) {
-            continue;
-        }
-        if (curr->children[idx] == NULL) {
-            ListView_DeleteAllItems(hListBooks);
-            char msg[192];
-            snprintf(msg, sizeof(msg), "Trie Arama: '%s' oneki ile baslayan kitap bulunamadi.", prefix);
-            set_status(msg);
-            return;
-        }
-        curr = curr->children[idx];
-    }
-
     int max_n = avl_count(g_avl_root);
     if (max_n <= 0) {
+        ListView_DeleteAllItems(hListBooks);
         return;
     }
+
+    int *ids = (int *)malloc(sizeof(int) * (size_t)max_n);
     Book **matches = (Book **)malloc(sizeof(Book *) * (size_t)max_n);
-    if (matches == NULL) {
+    if (ids == NULL || matches == NULL) {
+        free(ids);
+        free(matches);
         return;
     }
+
+    int found_ids = trie_collect_prefix_ids(g_trie_root, prefix, ids, max_n);
     int found = 0;
-    collect_trie_books(curr, matches, &found, max_n);
+    for (int i = 0; i < found_ids; i++) {
+        Book *b = avl_search(g_avl_root, ids[i]);
+        if (b != NULL) {
+            matches[found++] = b;
+        }
+    }
+
     populate_listview_from_array(matches, found);
+    free(ids);
     free(matches);
 
-    char msg[192];
-    snprintf(msg, sizeof(msg), "Trie Otomatik Tamamlama: '%s' icin %d eslesme bulundu.", prefix, found);
+    char msg[256];
+    if (found == 0) {
+        snprintf(msg, sizeof(msg), "Trie Arama: '%s' oneki ile baslayan kitap bulunamadi.", prefix);
+    } else {
+        snprintf(msg, sizeof(msg), "Trie Otomatik Tamamlama: '%s' icin %d eslesme bulundu.", prefix, found);
+    }
     set_status(msg);
 }
 
@@ -441,25 +460,120 @@ static Book *get_selected_book(void) {
     return NULL;
 }
 
-static void switch_view(int logged_in) {
-    g_is_logged_in = logged_in;
+static void switch_view(int view) {
+    g_current_view = view;
+    int show_login = (view == VIEW_LOGIN) ? SW_SHOW : SW_HIDE;
+    int show_reg = (view == VIEW_REGISTER) ? SW_SHOW : SW_HIDE;
+    int show_dash = (view == VIEW_DASHBOARD) ? SW_SHOW : SW_HIDE;
+    int show_admin = (view == VIEW_DASHBOARD && g_active_member.is_admin) ? SW_SHOW : SW_HIDE;
+    int show_auth_theme = (view == VIEW_LOGIN || view == VIEW_REGISTER) ? SW_SHOW : SW_HIDE;
+
     for (int i = 0; i < g_login_ctrl_count; i++) {
-        ShowWindow(g_login_controls[i], logged_in ? SW_HIDE : SW_SHOW);
+        ShowWindow(g_login_controls[i], show_login);
+    }
+    for (int i = 0; i < g_register_ctrl_count; i++) {
+        ShowWindow(g_register_controls[i], show_reg);
     }
     for (int i = 0; i < g_dash_ctrl_count; i++) {
-        ShowWindow(g_dash_controls[i], logged_in ? SW_SHOW : SW_HIDE);
+        ShowWindow(g_dash_controls[i], show_dash);
     }
-    int show_admin = (logged_in && g_active_member.is_admin) ? SW_SHOW : SW_HIDE;
     for (int i = 0; i < g_admin_ctrl_count; i++) {
         ShowWindow(g_admin_controls[i], show_admin);
     }
-    if (logged_in) {
+    ShowWindow(hBtnLoginTheme, show_auth_theme);
+
+    if (view == VIEW_DASHBOARD) {
         SetWindowTextA(hEditTrie, "");
         SendMessageA(hComboSort, CB_SETCURSEL, 0, 0);
         refresh_book_list();
         set_status("Hazir. Tablodan bir kitap secerek odunc alma, iade veya oneri islemi yapabilirsiniz.");
+    } else if (view == VIEW_LOGIN) {
+        SetFocus(hEditUser);
+        SendMessageA(hEditUser, EM_SETSEL, 0, -1);
+    } else if (view == VIEW_REGISTER) {
+        SetFocus(hEditRegUser);
     }
     InvalidateRect(g_hwnd_main, NULL, TRUE);
+}
+
+static int is_auth_edit(HWND h) {
+    return h == hEditUser || h == hEditPass ||
+           h == hEditRegUser || h == hEditRegPass || h == hEditRegPass2;
+}
+
+static int handle_auth_key(const MSG *msg) {
+    if (g_current_view != VIEW_LOGIN && g_current_view != VIEW_REGISTER) {
+        return 0;
+    }
+    if (msg->message != WM_KEYDOWN) {
+        return 0;
+    }
+    if (msg->hwnd != g_hwnd_main && !IsChild(g_hwnd_main, msg->hwnd)) {
+        return 0;
+    }
+
+    if (msg->wParam == VK_TAB) {
+        HWND tab_list[6];
+        int count = 0;
+        if (g_current_view == VIEW_LOGIN) {
+            tab_list[count++] = hEditUser;
+            tab_list[count++] = hEditPass;
+            tab_list[count++] = hBtnLogin;
+            tab_list[count++] = hBtnReg;
+            tab_list[count++] = hBtnLoginTheme;
+        } else {
+            tab_list[count++] = hEditRegUser;
+            tab_list[count++] = hEditRegPass;
+            tab_list[count++] = hEditRegPass2;
+            tab_list[count++] = hBtnRegSubmit;
+            tab_list[count++] = hBtnRegBack;
+            tab_list[count++] = hBtnLoginTheme;
+        }
+
+        HWND cur = GetFocus();
+        int idx = -1;
+        for (int i = 0; i < count; i++) {
+            if (tab_list[i] == cur) {
+                idx = i;
+                break;
+            }
+        }
+        int step = (GetKeyState(VK_SHIFT) & 0x8000) ? -1 : 1;
+        int next_idx = (idx == -1) ? (step > 0 ? 0 : count - 1) : ((idx + step + count) % count);
+        HWND next = tab_list[next_idx];
+        SetFocus(next);
+        if (is_auth_edit(next)) {
+            SendMessageA(next, EM_SETSEL, 0, -1);
+        }
+        return 1;
+    }
+
+    if (msg->wParam == VK_RETURN) {
+        if ((msg->lParam & 0x40000000) != 0) {
+            return 1;
+        }
+        HWND cur = GetFocus();
+        if (g_current_view == VIEW_LOGIN) {
+            if (cur == hBtnReg) {
+                PostMessageA(g_hwnd_main, WM_COMMAND, MAKEWPARAM(IDC_BTN_REGISTER, BN_CLICKED), (LPARAM)hBtnReg);
+            } else if (cur == hBtnLoginTheme) {
+                PostMessageA(g_hwnd_main, WM_COMMAND, MAKEWPARAM(IDC_BTN_LOGIN_THEME, BN_CLICKED), (LPARAM)hBtnLoginTheme);
+            } else {
+                PostMessageA(g_hwnd_main, WM_COMMAND, MAKEWPARAM(IDC_BTN_LOGIN, BN_CLICKED), (LPARAM)hBtnLogin);
+            }
+        } else {
+            if (cur == hBtnRegBack) {
+                PostMessageA(g_hwnd_main, WM_COMMAND, MAKEWPARAM(IDC_BTN_REG_BACK, BN_CLICKED), (LPARAM)hBtnRegBack);
+            } else if (cur == hBtnLoginTheme) {
+                PostMessageA(g_hwnd_main, WM_COMMAND, MAKEWPARAM(IDC_BTN_LOGIN_THEME, BN_CLICKED), (LPARAM)hBtnLoginTheme);
+            } else {
+                PostMessageA(g_hwnd_main, WM_COMMAND, MAKEWPARAM(IDC_BTN_REG_SUBMIT, BN_CLICKED), (LPARAM)hBtnRegSubmit);
+            }
+        }
+        return 1;
+    }
+
+    return 0;
 }
 
 static void show_text_dialog(const char *title, const char *content) {
@@ -486,7 +600,7 @@ static void build_and_show_benchmarks(void) {
         "Veri Yapisi / Alg.    | Operasyon          | Zaman (Ort.)   | Uzay\r\n"
         "------------------------------------------------------------------------\r\n"
         "AVL Tree              | Insert/Search/Del  | O(log n)       | O(n)\r\n"
-        "Trie (Prefix Tree)    | Insert/PrefixSrch  | O(L)           | O(N*L*128)\r\n"
+        "Trie (Prefix Tree)    | Insert/PrefixSrch  | O(L)           | O(N*L*256)\r\n"
         "Undo Stack (Linked)   | Push / Pop         | O(1) / O(1)    | O(k)\r\n"
         "FIFO Queue (Linked)   | Enqueue / Dequeue  | O(1) / O(1)    | O(m)\r\n"
         "Graph (Adj. List)     | BFS Shortest Path  | O(V + E)       | O(V + E)\r\n"
@@ -572,9 +686,14 @@ static void build_and_show_benchmarks(void) {
         graph_dijkstra_shortest_path(graph, 1, n, path, &plen);
         double gr_ms = ((double)(clock() - t0) / CLOCKS_PER_SEC) * 1000.0;
 
-        offset += snprintf(report + offset, sizeof(report) - (size_t)offset,
-            "%-5d | %-7.3f | %-7.3f | %-7.3f | %-7.3f | %-7.3f | %-7.3f | %-7.3f\r\n",
-            n, avl_ins, avl_srch, trie_ins, qs_ms, ms_ms, bs_ms, gr_ms);
+        if (offset >= 0 && (size_t)offset < sizeof(report)) {
+            int written = snprintf(report + offset, sizeof(report) - (size_t)offset,
+                "%-5d | %-7.3f | %-7.3f | %-7.3f | %-7.3f | %-7.3f | %-7.3f | %-7.3f\r\n",
+                n, avl_ins, avl_srch, trie_ins, qs_ms, ms_ms, bs_ms, gr_ms);
+            if (written > 0) {
+                offset += written;
+            }
+        }
 
         free(path);
         free(a1);
@@ -642,16 +761,19 @@ static void compute_dijkstra_recommendations_text(int start_book_id, char *out, 
         for (int i = 0; i < n && shown < 6; i++) {
             if (i != start && dist[i] == cost) {
                 Book *b = avl_search(g_avl_root, g_graph->book_ids[i]);
-                if (b != NULL) {
-                    off += snprintf(out + off, out_size - (size_t)off,
+                if (b != NULL && off >= 0 && (size_t)off < out_size) {
+                    int w = snprintf(out + off, out_size - (size_t)off,
                         " [Maliyet: %d] ID:%d | %s (%s)\r\n",
                         dist[i], b->id, b->title, b->category);
+                    if (w > 0) {
+                        off += w;
+                    }
                     shown++;
                 }
             }
         }
     }
-    if (shown == 0) {
+    if (shown == 0 && off >= 0 && (size_t)off < out_size) {
         snprintf(out + off, out_size - (size_t)off, " Baglantili baska kitap bulunamadi.\r\n");
     }
 
@@ -869,16 +991,31 @@ static LRESULT CALLBACK GraphWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                         "1) BFS En Az Adimli Zincir (%d adim):\r\n   ", hops);
                     for (int i = 0; i < len; i++) {
                         Book *bk = avl_search(g_avl_root, path[i]);
-                        off += snprintf(out + off, sizeof(out) - (size_t)off,
-                            "[%d: %s]%s", path[i], bk ? bk->title : "?", (i + 1 < len) ? " -> " : "\r\n\r\n");
+                        if (off >= 0 && (size_t)off < sizeof(out)) {
+                            int w = snprintf(out + off, sizeof(out) - (size_t)off,
+                                "[%d: %s]%s", path[i], bk ? bk->title : "?", (i + 1 < len) ? " -> " : "\r\n\r\n");
+                            if (w > 0) {
+                                off += w;
+                            }
+                        }
                     }
                     int cost = graph_dijkstra_shortest_path(g_graph, id1, id2, path, &len);
-                    off += snprintf(out + off, sizeof(out) - (size_t)off,
-                        "2) Dijkstra En Guclu Oneri Yolu (Maliyet: %d):\r\n   ", cost);
+                    if (off >= 0 && (size_t)off < sizeof(out)) {
+                        int w = snprintf(out + off, sizeof(out) - (size_t)off,
+                            "2) Dijkstra En Guclu Oneri Yolu (Maliyet: %d):\r\n   ", cost);
+                        if (w > 0) {
+                            off += w;
+                        }
+                    }
                     for (int i = 0; i < len; i++) {
                         Book *bk = avl_search(g_avl_root, path[i]);
-                        off += snprintf(out + off, sizeof(out) - (size_t)off,
-                            "[%d: %s]%s", path[i], bk ? bk->title : "?", (i + 1 < len) ? " -> " : "\r\n");
+                        if (off >= 0 && (size_t)off < sizeof(out)) {
+                            int w = snprintf(out + off, sizeof(out) - (size_t)off,
+                                "[%d: %s]%s", path[i], bk ? bk->title : "?", (i + 1 < len) ? " -> " : "\r\n");
+                            if (w > 0) {
+                                off += w;
+                            }
+                        }
                     }
                     g_vis_path_len = len < 64 ? len : 64;
                     for (int i = 0; i < g_vis_path_len; i++) {
@@ -960,6 +1097,11 @@ static void add_login_ctrl(HWND h, HFONT f) {
     g_login_controls[g_login_ctrl_count++] = h;
 }
 
+static void add_reg_ctrl(HWND h, HFONT f) {
+    SendMessageA(h, WM_SETFONT, (WPARAM)f, TRUE);
+    g_register_controls[g_register_ctrl_count++] = h;
+}
+
 static void add_dash_ctrl(HWND h, HFONT f) {
     SendMessageA(h, WM_SETFONT, (WPARAM)f, TRUE);
     g_dash_controls[g_dash_ctrl_count++] = h;
@@ -974,6 +1116,9 @@ static void setup_button_styles(void) {
     register_btn_style(IDC_BTN_LOGIN, RGB(79, 70, 229), RGB(67, 56, 202), RGB(255, 255, 255));
     register_btn_style(IDC_BTN_REGISTER, RGB(16, 185, 129), RGB(5, 150, 105), RGB(255, 255, 255));
     register_btn_style(IDC_BTN_LOGIN_THEME, RGB(71, 85, 105), RGB(51, 65, 85), RGB(255, 255, 255));
+
+    register_btn_style(IDC_BTN_REG_SUBMIT, RGB(16, 185, 129), RGB(5, 150, 105), RGB(255, 255, 255));
+    register_btn_style(IDC_BTN_REG_BACK, RGB(100, 116, 139), RGB(71, 85, 105), RGB(255, 255, 255));
 
     register_btn_style(IDC_BTN_BENCHMARK, RGB(14, 165, 233), RGB(2, 132, 199), RGB(255, 255, 255));
     register_btn_style(IDC_BTN_THEME, RGB(71, 85, 105), RGB(51, 65, 85), RGB(255, 255, 255));
@@ -1000,8 +1145,8 @@ static void setup_button_styles(void) {
 static void init_ui_controls(HWND hwnd, HINSTANCE hInst) {
     setup_button_styles();
 
-    hBtnLoginTheme = CreateWindowExA(0, "BUTTON", "Tema: Acik", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 920, 20, 115, 32, hwnd, (HMENU)IDC_BTN_LOGIN_THEME, hInst, NULL);
-    add_login_ctrl(hBtnLoginTheme, g_font_bold);
+    hBtnLoginTheme = CreateWindowExA(0, "BUTTON", "Tema: Acik", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 920, 20, 115, 32, hwnd, (HMENU)IDC_BTN_LOGIN_THEME, hInst, NULL);
+    SendMessageA(hBtnLoginTheme, WM_SETFONT, (WPARAM)g_font_bold, TRUE);
 
     hLoginTitle = CreateWindowExA(0, "STATIC", "KUTUPHANE ARAMA MOTORU", WS_CHILD | WS_VISIBLE | SS_CENTER, 310, 155, 440, 36, hwnd, NULL, hInst, NULL);
     add_login_ctrl(hLoginTitle, g_font_title);
@@ -1011,22 +1156,52 @@ static void init_ui_controls(HWND hwnd, HINSTANCE hInst) {
 
     hLblUser = CreateWindowExA(0, "STATIC", "Kullanici Adi", WS_CHILD | WS_VISIBLE, 340, 242, 200, 20, hwnd, NULL, hInst, NULL);
     add_login_ctrl(hLblUser, g_font_bold);
-    hEditUser = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 340, 266, 380, 32, hwnd, (HMENU)IDC_LOGIN_USER, hInst, NULL);
+    hEditUser = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL, 340, 266, 380, 32, hwnd, (HMENU)IDC_LOGIN_USER, hInst, NULL);
     add_login_ctrl(hEditUser, g_font_ui);
 
     hLblPass = CreateWindowExA(0, "STATIC", "Sifre", WS_CHILD | WS_VISIBLE, 340, 314, 200, 20, hwnd, NULL, hInst, NULL);
     add_login_ctrl(hLblPass, g_font_bold);
-    hEditPass = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | WS_VISIBLE | ES_PASSWORD | ES_AUTOHSCROLL, 340, 338, 380, 32, hwnd, (HMENU)IDC_LOGIN_PASS, hInst, NULL);
+    hEditPass = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_PASSWORD | ES_AUTOHSCROLL, 340, 338, 380, 32, hwnd, (HMENU)IDC_LOGIN_PASS, hInst, NULL);
     add_login_ctrl(hEditPass, g_font_ui);
 
-    hBtnLogin = CreateWindowExA(0, "BUTTON", "Oturum Ac", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 340, 392, 184, 38, hwnd, (HMENU)IDC_BTN_LOGIN, hInst, NULL);
+    hBtnLogin = CreateWindowExA(0, "BUTTON", "Oturum Ac", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 340, 392, 184, 38, hwnd, (HMENU)IDC_BTN_LOGIN, hInst, NULL);
     add_login_ctrl(hBtnLogin, g_font_bold);
 
-    hBtnReg = CreateWindowExA(0, "BUTTON", "Yeni Kayit Ol", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 536, 392, 184, 38, hwnd, (HMENU)IDC_BTN_REGISTER, hInst, NULL);
+    hBtnReg = CreateWindowExA(0, "BUTTON", "Yeni Kayit Ol", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 536, 392, 184, 38, hwnd, (HMENU)IDC_BTN_REGISTER, hInst, NULL);
     add_login_ctrl(hBtnReg, g_font_bold);
 
     hLoginHint = CreateWindowExA(0, "STATIC", "Yonetici: admin / admin    |    Standart Uye: akin / 1234", WS_CHILD | WS_VISIBLE | SS_CENTER, 310, 452, 440, 22, hwnd, NULL, hInst, NULL);
     add_login_ctrl(hLoginHint, g_font_small);
+
+    hRegTitle = CreateWindowExA(0, "STATIC", "YENI UYE KAYDI", WS_CHILD | SS_CENTER, 310, 132, 440, 36, hwnd, NULL, hInst, NULL);
+    add_reg_ctrl(hRegTitle, g_font_title);
+
+    hRegSub = CreateWindowExA(0, "STATIC", "Standart uye hesabi olusturmak icin bilgileri girin", WS_CHILD | SS_CENTER, 310, 172, 440, 22, hwnd, NULL, hInst, NULL);
+    add_reg_ctrl(hRegSub, g_font_small);
+
+    hLblRegUser = CreateWindowExA(0, "STATIC", "Yeni Kullanici Adi", WS_CHILD, 340, 214, 240, 20, hwnd, NULL, hInst, NULL);
+    add_reg_ctrl(hLblRegUser, g_font_bold);
+    hEditRegUser = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL, 340, 238, 380, 32, hwnd, (HMENU)IDC_REG_USER, hInst, NULL);
+    add_reg_ctrl(hEditRegUser, g_font_ui);
+
+    hLblRegPass = CreateWindowExA(0, "STATIC", "Sifre", WS_CHILD, 340, 282, 240, 20, hwnd, NULL, hInst, NULL);
+    add_reg_ctrl(hLblRegPass, g_font_bold);
+    hEditRegPass = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | WS_TABSTOP | ES_PASSWORD | ES_AUTOHSCROLL, 340, 306, 380, 32, hwnd, (HMENU)IDC_REG_PASS, hInst, NULL);
+    add_reg_ctrl(hEditRegPass, g_font_ui);
+
+    hLblRegPass2 = CreateWindowExA(0, "STATIC", "Sifre (Tekrar)", WS_CHILD, 340, 350, 240, 20, hwnd, NULL, hInst, NULL);
+    add_reg_ctrl(hLblRegPass2, g_font_bold);
+    hEditRegPass2 = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | WS_TABSTOP | ES_PASSWORD | ES_AUTOHSCROLL, 340, 374, 380, 32, hwnd, (HMENU)IDC_REG_PASS2, hInst, NULL);
+    add_reg_ctrl(hEditRegPass2, g_font_ui);
+
+    hBtnRegSubmit = CreateWindowExA(0, "BUTTON", "Kaydi Tamamla", WS_CHILD | WS_TABSTOP | BS_OWNERDRAW, 340, 428, 184, 38, hwnd, (HMENU)IDC_BTN_REG_SUBMIT, hInst, NULL);
+    add_reg_ctrl(hBtnRegSubmit, g_font_bold);
+
+    hBtnRegBack = CreateWindowExA(0, "BUTTON", "Girise Don", WS_CHILD | WS_TABSTOP | BS_OWNERDRAW, 536, 428, 184, 38, hwnd, (HMENU)IDC_BTN_REG_BACK, hInst, NULL);
+    add_reg_ctrl(hBtnRegBack, g_font_bold);
+
+    hRegHint = CreateWindowExA(0, "STATIC", "Tab: Alan degistir    |    Enter: Kaydi tamamla", WS_CHILD | SS_CENTER, 310, 488, 440, 22, hwnd, NULL, hInst, NULL);
+    add_reg_ctrl(hRegHint, g_font_small);
 
     hBtnBench = CreateWindowExA(0, "BUTTON", "Big-O & Benchmark", WS_CHILD | BS_OWNERDRAW, 645, 14, 160, 30, hwnd, (HMENU)IDC_BTN_BENCHMARK, hInst, NULL);
     add_dash_ctrl(hBtnBench, g_font_bold);
@@ -1190,9 +1365,16 @@ static void paint_main_window(HWND hwnd) {
     COLORREF card_bg = g_dark_mode ? RGB(30, 41, 59) : RGB(255, 255, 255);
     COLORREF card_bd = g_dark_mode ? RGB(51, 65, 85) : RGB(226, 232, 240);
 
-    if (!g_is_logged_in) {
+    if (g_current_view == VIEW_LOGIN) {
         draw_round_card(hdc, 295, 115, 470, 385, card_bg, card_bd, 18);
         draw_round_card(hdc, 295, 115, 470, 10, RGB(79, 70, 229), RGB(79, 70, 229), 6);
+        EndPaint(hwnd, &ps);
+        return;
+    }
+
+    if (g_current_view == VIEW_REGISTER) {
+        draw_round_card(hdc, 295, 95, 470, 455, card_bg, card_bd, 18);
+        draw_round_card(hdc, 295, 95, 470, 10, RGB(16, 185, 129), RGB(16, 185, 129), 6);
         EndPaint(hwnd, &ps);
         return;
     }
@@ -1254,7 +1436,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
         case WM_CREATE:
             init_ui_controls(hwnd, ((LPCREATESTRUCT)lParam)->hInstance);
             apply_list_theme();
-            switch_view(0);
+            switch_view(VIEW_LOGIN);
             return 0;
 
         case WM_ERASEBKGND: {
@@ -1327,7 +1509,9 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
             }
             if (hCtrl == hLoginTitle || hCtrl == hLblAdminHdr) {
                 SetTextColor(hdc, g_dark_mode ? RGB(129, 140, 248) : RGB(67, 56, 202));
-            } else if (hCtrl == hLoginSub || hCtrl == hLoginHint) {
+            } else if (hCtrl == hRegTitle) {
+                SetTextColor(hdc, g_dark_mode ? RGB(52, 211, 153) : RGB(5, 150, 105));
+            } else if (hCtrl == hLoginSub || hCtrl == hLoginHint || hCtrl == hRegSub || hCtrl == hRegHint) {
                 SetTextColor(hdc, g_dark_mode ? RGB(148, 163, 184) : RGB(100, 116, 139));
             } else {
                 SetTextColor(hdc, g_dark_mode ? RGB(241, 245, 249) : RGB(15, 23, 42));
@@ -1374,11 +1558,11 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
             int id = LOWORD(wParam);
             int code = HIWORD(wParam);
 
-            if (id == IDC_EDIT_TRIE && code == EN_CHANGE && g_is_logged_in) {
+            if (id == IDC_EDIT_TRIE && code == EN_CHANGE && g_current_view == VIEW_DASHBOARD) {
                 handle_trie_live_search();
                 return 0;
             }
-            if (id == IDC_COMBO_SORT && code == CBN_SELCHANGE && g_is_logged_in) {
+            if (id == IDC_COMBO_SORT && code == CBN_SELCHANGE && g_current_view == VIEW_DASHBOARD) {
                 refresh_book_list();
                 set_status("Siralama algoritmasi uygulandi.");
                 return 0;
@@ -1402,21 +1586,51 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
                     }
                     if (found) {
                         SetWindowTextA(hEditPass, "");
-                        switch_view(1);
+                        switch_view(VIEW_DASHBOARD);
                     } else {
                         MessageBoxA(hwnd, "Hatali kullanici adi veya sifre!", "Giris Hatasi", MB_OK | MB_ICONERROR);
+                        SetFocus(hEditPass);
+                        SendMessageA(hEditPass, EM_SETSEL, 0, -1);
                     }
                     break;
                 }
 
-                case IDC_BTN_REGISTER: {
+                case IDC_BTN_REGISTER:
+                    SetWindowTextA(hEditRegUser, "");
+                    SetWindowTextA(hEditRegPass, "");
+                    SetWindowTextA(hEditRegPass2, "");
+                    switch_view(VIEW_REGISTER);
+                    break;
+
+                case IDC_BTN_REG_BACK:
+                    SetWindowTextA(hEditRegPass, "");
+                    SetWindowTextA(hEditRegPass2, "");
+                    switch_view(VIEW_LOGIN);
+                    break;
+
+                case IDC_BTN_REG_SUBMIT: {
                     char uname[MAX_USERNAME];
                     char pass[MAX_USERNAME];
-                    GetWindowTextA(hEditUser, uname, sizeof(uname));
-                    GetWindowTextA(hEditPass, pass, sizeof(pass));
+                    char pass2[MAX_USERNAME];
+                    GetWindowTextA(hEditRegUser, uname, sizeof(uname));
+                    GetWindowTextA(hEditRegPass, pass, sizeof(pass));
+                    GetWindowTextA(hEditRegPass2, pass2, sizeof(pass2));
 
-                    if (uname[0] == '\0' || pass[0] == '\0') {
-                        MessageBoxA(hwnd, "Kullanici adi ve sifre bos birakilamaz!", "Uyari", MB_OK | MB_ICONWARNING);
+                    if (uname[0] == '\0' || pass[0] == '\0' || pass2[0] == '\0') {
+                        MessageBoxA(hwnd, "Tum alanlari doldurmaniz gerekiyor!", "Uyari", MB_OK | MB_ICONWARNING);
+                        if (uname[0] == '\0') {
+                            SetFocus(hEditRegUser);
+                        } else if (pass[0] == '\0') {
+                            SetFocus(hEditRegPass);
+                        } else {
+                            SetFocus(hEditRegPass2);
+                        }
+                        break;
+                    }
+                    if (strcmp(pass, pass2) != 0) {
+                        MessageBoxA(hwnd, "Girilen sifreler birbiriyle eslesmiyor!", "Uyari", MB_OK | MB_ICONWARNING);
+                        SetWindowTextA(hEditRegPass2, "");
+                        SetFocus(hEditRegPass2);
                         break;
                     }
                     if (g_member_count >= MAX_MEMBERS) {
@@ -1432,6 +1646,8 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
                     }
                     if (exists) {
                         MessageBoxA(hwnd, "Bu kullanici adi zaten kayitli!", "Uyari", MB_OK | MB_ICONWARNING);
+                        SetFocus(hEditRegUser);
+                        SendMessageA(hEditRegUser, EM_SETSEL, 0, -1);
                         break;
                     }
 
@@ -1445,7 +1661,14 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
                     g_member_count++;
 
                     csv_save_members(MEMBERS_FILE, g_members, g_member_count);
-                    MessageBoxA(hwnd, "Kayit basarili! Simdi Oturum Ac butonuna basabilirsiniz.", "Basarili", MB_OK | MB_ICONINFORMATION);
+                    SetWindowTextA(hEditUser, uname);
+                    SetWindowTextA(hEditPass, "");
+                    SetWindowTextA(hEditRegUser, "");
+                    SetWindowTextA(hEditRegPass, "");
+                    SetWindowTextA(hEditRegPass2, "");
+                    MessageBoxA(hwnd, "Kayit basarili! Sifrenizle oturum acabilirsiniz.", "Basarili", MB_OK | MB_ICONINFORMATION);
+                    switch_view(VIEW_LOGIN);
+                    SetFocus(hEditPass);
                     break;
                 }
 
@@ -1453,7 +1676,8 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
                     csv_save_books(BOOKS_FILE, g_avl_root);
                     csv_save_relations(RELATIONS_FILE, g_graph);
                     csv_save_members(MEMBERS_FILE, g_members, g_member_count);
-                    switch_view(0);
+                    csv_save_reservations(RESERVATIONS_FILE, &g_res_queue);
+                    switch_view(VIEW_LOGIN);
                     break;
 
                 case IDC_BTN_THEME:
@@ -1486,7 +1710,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
                     } else {
                         Book *single[1] = {b};
                         populate_listview_from_array(single, 1);
-                       char msg[256];
+                        char msg[256];
                         snprintf(msg, sizeof(msg), "AVL Tree O(log n) Arama: ID:%d (%s) bulundu.", b->id, b->title);
                         set_status(msg);
                     }
@@ -1558,6 +1782,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
                             MessageBoxA(hwnd, "Bu kitap icin zaten bekleme kuyrugundasiniz.", "Bilgi", MB_OK | MB_ICONINFORMATION);
                         } else {
                             queue_enqueue(&g_res_queue, b->id, g_active_member.id);
+                            csv_save_reservations(RESERVATIONS_FILE, &g_res_queue);
                             refresh_kpi_area();
                             MessageBoxA(hwnd, "Kitap baska uyede oldugu icin FIFO bekleme kuyruguna eklendiniz!", "Bekleme Sirasi", MB_OK | MB_ICONINFORMATION);
                             set_status("Bekleme kuyruguna (FIFO Queue) kayit eklendi.");
@@ -1601,6 +1826,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
                     }
 
                     csv_save_books(BOOKS_FILE, g_avl_root);
+                    csv_save_reservations(RESERVATIONS_FILE, &g_res_queue);
                     refresh_book_list();
                     break;
                 }
@@ -1615,11 +1841,15 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
                             "====================================================\r\n");
                         QueueNode *curr = g_res_queue.front;
                         int pos = 1;
-                        while (curr != NULL) {
+                        while (curr != NULL && off >= 0 && (size_t)off < sizeof(qbuf)) {
                             Book *bk = avl_search(g_avl_root, curr->data.book_id);
-                            off += snprintf(qbuf + off, sizeof(qbuf) - (size_t)off,
-                                "%d. Sira -> Kitap ID:%d (%s) | Bekleyen Uye ID:%d\r\n",
-                                pos++, curr->data.book_id, bk ? bk->title : "?", curr->data.member_id);
+                            const char *uname = find_member_name(curr->data.member_id);
+                            int w = snprintf(qbuf + off, sizeof(qbuf) - (size_t)off,
+                                "%d. Sira -> Kitap ID:%d (%s) | Bekleyen Uye ID:%d (%s)\r\n",
+                                pos++, curr->data.book_id, bk ? bk->title : "?", curr->data.member_id, uname);
+                            if (w > 0) {
+                                off += w;
+                            }
                             curr = curr->next;
                         }
                     }
@@ -1686,13 +1916,14 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
 
                     Book deleted_copy;
                     int deleted = 0;
+                    int target_id = target->id;
                     char old_title[MAX_TITLE];
                     strncpy(old_title, target->title, MAX_TITLE - 1);
                     old_title[MAX_TITLE - 1] = '\0';
 
-                    g_avl_root = avl_delete(g_avl_root, target->id, &deleted_copy, &deleted);
+                    g_avl_root = avl_delete(g_avl_root, target_id, &deleted_copy, &deleted);
                     if (deleted) {
-                        trie_remove(g_trie_root, old_title);
+                        trie_remove(g_trie_root, old_title, deleted_copy.id);
                         stack_push(&g_undo_stack, deleted_copy);
                         csv_save_books(BOOKS_FILE, g_avl_root);
                         refresh_book_list();
@@ -1741,16 +1972,19 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
                         "Kural: 15 Gun Odunc Suresi | Gunluk 5 TL Gecikme Cezasi\r\n"
                         "==================================================================\r\n");
                     int count = 0;
-                    for (int i = 0; i < n; i++) {
+                    for (int i = 0; i < n && off >= 0 && (size_t)off < sizeof(rbuf); i++) {
                         if (!arr[i]->is_on_shelf && arr[i]->days_borrowed > 15) {
                             int late = arr[i]->days_borrowed - 15;
-                            off += snprintf(rbuf + off, sizeof(rbuf) - (size_t)off,
+                            int w = snprintf(rbuf + off, sizeof(rbuf) - (size_t)off,
                                 "[ID:%d] %-26s | Uye ID:%d | %d Gun Gecikme | Ceza: %d TL\r\n",
                                 arr[i]->id, arr[i]->title, arr[i]->borrowed_by_id, late, late * 5);
+                            if (w > 0) {
+                                off += w;
+                            }
                             count++;
                         }
                     }
-                    if (count == 0) {
+                    if (count == 0 && off >= 0 && (size_t)off < sizeof(rbuf)) {
                         snprintf(rbuf + off, sizeof(rbuf) - (size_t)off, "Geciken kitap bulunmamaktadir.\r\n");
                     }
                     free(arr);
@@ -1765,6 +1999,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
             csv_save_books(BOOKS_FILE, g_avl_root);
             csv_save_relations(RELATIONS_FILE, g_graph);
             csv_save_members(MEMBERS_FILE, g_members, g_member_count);
+            csv_save_reservations(RESERVATIONS_FILE, &g_res_queue);
             DestroyWindow(hwnd);
             return 0;
 
@@ -1786,6 +2021,7 @@ int main(void) {
     g_member_count = csv_load_members(MEMBERS_FILE, g_members, MAX_MEMBERS);
     csv_load_books(BOOKS_FILE, &g_avl_root, g_trie_root);
     csv_load_relations(RELATIONS_FILE, g_graph);
+    csv_load_reservations(RESERVATIONS_FILE, &g_res_queue);
 
     g_font_ui = make_font(16, FW_NORMAL, "Segoe UI", DEFAULT_PITCH | FF_SWISS);
     g_font_bold = make_font(16, FW_SEMIBOLD, "Segoe UI", DEFAULT_PITCH | FF_SWISS);
@@ -1840,8 +2076,13 @@ int main(void) {
         pos_x, pos_y, win_w, win_h,
         NULL, NULL, hInst, NULL);
 
+    SetFocus(hEditUser);
+
     MSG msg;
     while (GetMessageA(&msg, NULL, 0, 0) > 0) {
+        if (handle_auth_key(&msg)) {
+            continue;
+        }
         TranslateMessage(&msg);
         DispatchMessageA(&msg);
     }

@@ -2,3 +2,4 @@ id,username,password,is_admin
 0,admin,admin,1
 1,akin,1234,0
 2,fatih,1234,0
+3,lwod,123,0
