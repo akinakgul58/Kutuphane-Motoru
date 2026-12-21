@@ -4,7 +4,7 @@
 #include <ctype.h>
 #include "trie.h"
 
-static size_t trie_normalize_key(const char *src, unsigned char *dst, size_t max_len) {
+size_t trie_normalize_key(const char *src, unsigned char *dst, size_t max_len) {
     size_t i = 0;
     size_t out = 0;
 
@@ -103,6 +103,28 @@ static size_t trie_normalize_key(const char *src, unsigned char *dst, size_t max
     return out;
 }
 
+int trie_normalized_contains(const char *haystack, const char *needle) {
+    if (haystack == NULL || needle == NULL) {
+        return 0;
+    }
+    unsigned char hbuf[512];
+    unsigned char nbuf[512];
+    size_t nlen = trie_normalize_key(needle, nbuf, sizeof(nbuf));
+    if (nlen == 0) {
+        return 1;
+    }
+    size_t hlen = trie_normalize_key(haystack, hbuf, sizeof(hbuf));
+    if (nlen > hlen) {
+        return 0;
+    }
+    for (size_t i = 0; i <= hlen - nlen; i++) {
+        if (memcmp(hbuf + i, nbuf, nlen) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void trie_add_id(TrieNode *node, int book_id) {
     for (int i = 0; i < node->id_count; i++) {
         if (node->book_ids[i] == book_id) {
@@ -133,13 +155,35 @@ TrieNode *trie_create_node(void) {
     return node;
 }
 
-void trie_insert(TrieNode *root, const char *title, int book_id) {
-    if (root == NULL || title == NULL) {
-        return;
+static int trie_is_token_sep(unsigned char c) {
+    if (c < 128 && isspace((int)c)) {
+        return 1;
     }
-    unsigned char key[512];
-    size_t len = trie_normalize_key(title, key, sizeof(key));
-    if (len == 0) {
+    switch (c) {
+        case '-':
+        case '.':
+        case ',':
+        case '/':
+        case '\\':
+        case ':':
+        case ';':
+        case '_':
+        case '(':
+        case ')':
+        case '[':
+        case ']':
+        case '\'':
+        case '"':
+        case '!':
+        case '?':
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+static void trie_insert_norm_slice(TrieNode *root, const unsigned char *key, size_t len, int book_id) {
+    if (root == NULL || key == NULL || len == 0) {
         return;
     }
     TrieNode *curr = root;
@@ -156,13 +200,8 @@ void trie_insert(TrieNode *root, const char *title, int book_id) {
     trie_add_id(curr, book_id);
 }
 
-void trie_remove(TrieNode *root, const char *title, int book_id) {
-    if (root == NULL || title == NULL) {
-        return;
-    }
-    unsigned char key[512];
-    size_t len = trie_normalize_key(title, key, sizeof(key));
-    if (len == 0) {
+static void trie_remove_norm_slice(TrieNode *root, const unsigned char *key, size_t len, int book_id) {
+    if (root == NULL || key == NULL || len == 0) {
         return;
     }
     TrieNode *curr = root;
@@ -187,6 +226,78 @@ void trie_remove(TrieNode *root, const char *title, int book_id) {
         curr->book_ids = NULL;
         curr->id_capacity = 0;
         curr->is_end_of_word = 0;
+    }
+}
+
+void trie_insert(TrieNode *root, const char *title, int book_id) {
+    if (root == NULL || title == NULL) {
+        return;
+    }
+    unsigned char key[512];
+    size_t len = trie_normalize_key(title, key, sizeof(key));
+    trie_insert_norm_slice(root, key, len, book_id);
+}
+
+void trie_remove(TrieNode *root, const char *title, int book_id) {
+    if (root == NULL || title == NULL) {
+        return;
+    }
+    unsigned char key[512];
+    size_t len = trie_normalize_key(title, key, sizeof(key));
+    trie_remove_norm_slice(root, key, len, book_id);
+}
+
+void trie_insert_text(TrieNode *root, const char *text, int book_id) {
+    if (root == NULL || text == NULL) {
+        return;
+    }
+    unsigned char key[512];
+    size_t len = trie_normalize_key(text, key, sizeof(key));
+    if (len == 0) {
+        return;
+    }
+    trie_insert_norm_slice(root, key, len, book_id);
+
+    size_t i = 0;
+    while (i < len) {
+        while (i < len && trie_is_token_sep(key[i])) {
+            i++;
+        }
+        size_t start = i;
+        while (i < len && !trie_is_token_sep(key[i])) {
+            i++;
+        }
+        size_t tlen = i - start;
+        if (tlen > 0 && !(start == 0 && tlen == len)) {
+            trie_insert_norm_slice(root, key + start, tlen, book_id);
+        }
+    }
+}
+
+void trie_remove_text(TrieNode *root, const char *text, int book_id) {
+    if (root == NULL || text == NULL) {
+        return;
+    }
+    unsigned char key[512];
+    size_t len = trie_normalize_key(text, key, sizeof(key));
+    if (len == 0) {
+        return;
+    }
+    trie_remove_norm_slice(root, key, len, book_id);
+
+    size_t i = 0;
+    while (i < len) {
+        while (i < len && trie_is_token_sep(key[i])) {
+            i++;
+        }
+        size_t start = i;
+        while (i < len && !trie_is_token_sep(key[i])) {
+            i++;
+        }
+        size_t tlen = i - start;
+        if (tlen > 0 && !(start == 0 && tlen == len)) {
+            trie_remove_norm_slice(root, key + start, tlen, book_id);
+        }
     }
 }
 
@@ -281,6 +392,31 @@ int trie_count_prefix(TrieNode *root, const char *prefix) {
     return trie_collect_count(curr);
 }
 
+static void trie_collect_ids_unique_recursive(TrieNode *node, int *out_ids, int *count,
+                                              int max_count, unsigned char *seen, int seen_size) {
+    if (node == NULL || *count >= max_count) {
+        return;
+    }
+    if (node->is_end_of_word) {
+        for (int i = 0; i < node->id_count && *count < max_count; i++) {
+            int bid = node->book_ids[i];
+            if (seen != NULL && bid >= 0 && bid < seen_size) {
+                if (seen[bid]) {
+                    continue;
+                }
+                seen[bid] = 1;
+            }
+            out_ids[*count] = bid;
+            (*count)++;
+        }
+    }
+    for (int i = 0; i < TRIE_CHARS && *count < max_count; i++) {
+        if (node->children[i] != NULL) {
+            trie_collect_ids_unique_recursive(node->children[i], out_ids, count, max_count, seen, seen_size);
+        }
+    }
+}
+
 int trie_collect_prefix_ids(TrieNode *root, const char *prefix, int *out_ids, int max_count) {
     if (root == NULL || prefix == NULL || out_ids == NULL || max_count <= 0) {
         return 0;
@@ -297,6 +433,26 @@ int trie_collect_prefix_ids(TrieNode *root, const char *prefix, int *out_ids, in
     }
     int count = 0;
     trie_collect_ids_recursive(curr, out_ids, &count, max_count);
+    return count;
+}
+
+int trie_collect_prefix_ids_unique(TrieNode *root, const char *prefix, int *out_ids,
+                                   int max_count, unsigned char *seen, int seen_size) {
+    if (root == NULL || prefix == NULL || out_ids == NULL || max_count <= 0) {
+        return 0;
+    }
+    unsigned char key[512];
+    size_t len = trie_normalize_key(prefix, key, sizeof(key));
+    TrieNode *curr = root;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char idx = key[i];
+        if (curr->children[idx] == NULL) {
+            return 0;
+        }
+        curr = curr->children[idx];
+    }
+    int count = 0;
+    trie_collect_ids_unique_recursive(curr, out_ids, &count, max_count, seen, seen_size);
     return count;
 }
 

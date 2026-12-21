@@ -1,0 +1,14 @@
+member_id,username,book_id,book_title,book_author,days_held,return_date,fine_paid,rating
+0,admin,3,Nutuk,Mustafa Kemal Ataturk,12,14.11.2026,0,5
+0,admin,12,1984,George Orwell,16,02.12.2026,5,4
+2,fatih,7,The C Programming Language,Dennis Ritchie,10,18.11.2026,0,5
+2,fatih,10,Devlet,Platon,14,05.12.2026,0,0
+3,lwod,11,Sofie nin Dunyasi,Jostein Gaarder,9,22.11.2026,0,4
+3,lwod,13,Sefiller,Victor Hugo,18,09.12.2026,15,5
+1,akin,8,Introduction to Algorithms,Thomas Cormen,22,21.12.2026,35,5
+1,akin,2,Karamazov Kardesler,Fyodor Dostoyevski,19,21.12.2026,20,2
+0,admin,2,Karamazov Kardesler,Fyodor Dostoyevski,1,21.12.2026,0,3
+0,admin,11,Sofie nin Dunyasi,Jostein Gaarder,1,21.12.2026,0,3
+1,akin,5,Kozmos,Carl Sagan,1,21.12.2026,0,0
+0,admin,5,Kozmos,Carl Sagan,1,21.12.2026,0,1
+4,Omer,6,Zamanin Kisa Tarihi,Stephen Hawking,1,21.12.2026,0,0

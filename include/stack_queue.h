@@ -41,7 +41,13 @@ void queue_enqueue(ResQueue *q, int book_id, int member_id);
 int queue_dequeue(ResQueue *q, QueueItem *out_item);
 int queue_pop_book_waiter(ResQueue *q, int book_id, int *out_member_id);
 int queue_has_member_for_book(const ResQueue *q, int book_id, int member_id);
+int queue_has_waiter_for_book(const ResQueue *q, int book_id);
+int queue_position_for_member_book(const ResQueue *q, int book_id, int member_id);
+int queue_remove_member_for_book(ResQueue *q, int book_id, int member_id);
+int queue_count_by_member(const ResQueue *q, int member_id);
+int queue_remove_by_member(ResQueue *q, int member_id);
 void queue_print(const ResQueue *q);
+void queue_print_for_member(const ResQueue *q, int member_id);
 void queue_free(ResQueue *q);
 
 #endif

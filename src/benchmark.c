@@ -9,23 +9,50 @@
 #include "graph.h"
 #include "sort_search.h"
 
-void print_complexity_table(void) {
-    printf("\n==================== ZAMAN VE UZAY KARMASIKLIGI TABLOSU ====================\n");
-    printf("%-22s | %-18s | %-18s | %-16s\n", "Veri Yapisi/Algoritma", "Operasyon", "Zaman (Ortalama)", "Uzay (Space)");
-    printf("----------------------------------------------------------------------------\n");
-    printf("%-22s | %-18s | %-18s | %-16s\n", "AVL Tree", "Insert/Search/Del", "O(log n)", "O(n)");
-    printf("%-22s | %-18s | %-18s | %-16s\n", "Trie (Prefix Tree)", "Insert/PrefixSrch", "O(L) (L=uzunluk)", "O(N * L * 256)");
-    printf("%-22s | %-18s | %-18s | %-16s\n", "Undo Stack (Linked)", "Push / Pop", "O(1) / O(1)", "O(k) (k=silinen)");
-    printf("%-22s | %-18s | %-18s | %-16s\n", "FIFO Queue (Linked)", "Enqueue / Dequeue", "O(1) / O(1)", "O(m) (m=bekleyen)");
-    printf("%-22s | %-18s | %-18s | %-16s\n", "Graph (Adj. List)", "BFS Shortest Path", "O(V + E)", "O(V + E)");
-    printf("%-22s | %-18s | %-18s | %-16s\n", "Graph (Adj. List)", "Dijkstra Path", "O(V^2)", "O(V + E)");
-    printf("%-22s | %-18s | %-18s | %-16s\n", "QuickSort", "Sort Array", "O(n log n)", "O(log n) stack");
-    printf("%-22s | %-18s | %-18s | %-16s\n", "MergeSort", "Sort Array", "O(n log n)", "O(n)");
-    printf("%-22s | %-18s | %-18s | %-16s\n", "Binary Search", "Search Sorted Arr", "O(log n)", "O(1)");
-    printf("============================================================================\n");
+static void bench_advance_off(size_t *off, int written, size_t out_size) {
+    if (off == NULL || written <= 0 || *off >= out_size) {
+        return;
+    }
+    size_t rem = out_size - *off;
+    if ((size_t)written >= rem) {
+        *off = out_size;
+    } else {
+        *off += (size_t)written;
+    }
 }
 
-static void run_single_size_benchmark(int n) {
+static void append_complexity_table(char *out, size_t out_size, size_t *off, const char *nl) {
+    int w = snprintf(out + *off, out_size - *off,
+        "==================== ZAMAN VE UZAY KARMASIKLIGI TABLOSU ====================%s"
+        "%-22s | %-18s | %-13s | %-13s | %-16s%s"
+        "--------------------------------------------------------------------------------------------%s"
+        "%-22s | %-18s | %-13s | %-13s | %-16s%s"
+        "%-22s | %-18s | %-13s | %-13s | %-16s%s"
+        "%-22s | %-18s | %-13s | %-13s | %-16s%s"
+        "%-22s | %-18s | %-13s | %-13s | %-16s%s"
+        "%-22s | %-18s | %-13s | %-13s | %-16s%s"
+        "%-22s | %-18s | %-13s | %-13s | %-16s%s"
+        "%-22s | %-18s | %-13s | %-13s | %-16s%s"
+        "%-22s | %-18s | %-13s | %-13s | %-16s%s"
+        "%-22s | %-18s | %-13s | %-13s | %-16s%s"
+        "============================================================================================%s",
+        nl,
+        "Veri Yapisi/Algoritma", "Operasyon", "Zaman (Ort.)", "Zaman (En K.)", "Uzay (Space)", nl,
+        nl,
+        "AVL Tree",            "Insert/Search/Del", "O(log n)",    "O(log n)",    "O(n)",             nl,
+        "Trie (Prefix Tree)",  "Insert/PrefixSrch", "O(L)",        "O(L)",        "O(N * L * 256)",   nl,
+        "Undo Stack (Linked)", "Push / Pop",        "O(1) / O(1)", "O(1) / O(1)", "O(k) (k=silinen)", nl,
+        "FIFO Queue (Linked)", "Enqueue / Dequeue", "O(1) / O(1)", "O(1) / O(1)", "O(m) (m=bekleyen)",nl,
+        "Graph (Adj. List)",   "BFS Shortest Path", "O(V + E)",    "O(V + E)",    "O(V + E)",         nl,
+        "Graph (Adj. List)",   "Dijkstra Path",     "O(V^2)",      "O(V^2)",      "O(V + E)",         nl,
+        "QuickSort (3-Way)",   "Sort Array",        "O(n log n)",  "O(n^2)",      "O(log n) stack",   nl,
+        "MergeSort",           "Sort Array",        "O(n log n)",  "O(n log n)",  "O(n)",             nl,
+        "Binary Search",       "Search Sorted Arr", "O(log n)",    "O(log n)",    "O(1)",             nl,
+        nl);
+    bench_advance_off(off, w, out_size);
+}
+
+static void run_single_size_benchmark(int n, char *out, size_t out_size, size_t *off, const char *nl) {
     AVLNode *avl = NULL;
     TrieNode *trie = trie_create_node();
     UndoStack stack;
@@ -35,7 +62,7 @@ static void run_single_size_benchmark(int n) {
     stack_init(&stack);
     queue_init(&queue);
 
-    Book *raw = (Book *)malloc(sizeof(Book) * (size_t)n);
+    Book *raw = (Book *)calloc((size_t)n, sizeof(Book));
     if (raw == NULL || trie == NULL || graph == NULL) {
         free(raw);
         if (graph != NULL) {
@@ -56,6 +83,8 @@ static void run_single_size_benchmark(int n) {
         raw[i].is_on_shelf = 1;
         raw[i].borrowed_by_id = -1;
         raw[i].days_borrowed = i % 30;
+        raw[i].extended = 0;
+        raw[i].total_copies = 1;
     }
 
     clock_t t0 = clock();
@@ -148,17 +177,21 @@ static void run_single_size_benchmark(int n) {
     int plen = 0;
 
     t0 = clock();
-    graph_bfs_shortest_path(graph, 1, n, path, &plen);
+    graph_bfs_shortest_path(graph, 1, n, path, n, &plen);
     t1 = clock();
     double bfs_ms = ((double)(t1 - t0) / CLOCKS_PER_SEC) * 1000.0;
 
     t0 = clock();
-    graph_dijkstra_shortest_path(graph, 1, n, path, &plen);
+    graph_dijkstra_shortest_path(graph, 1, n, path, n, &plen);
     t1 = clock();
     double dijkstra_ms = ((double)(t1 - t0) / CLOCKS_PER_SEC) * 1000.0;
 
-    printf("%-6d | %-8.3f | %-8.3f | %-8.3f | %-8.3f | %-8.3f | %-8.3f | %-8.3f | %-8.3f | %-8.3f\n",
-           n, avl_ins_ms, avl_srch_ms, trie_ins_ms, qsort_ms, msort_ms, bsearch_ms, sq_ms, bfs_ms, dijkstra_ms);
+    if (*off < out_size) {
+        int w = snprintf(out + *off, out_size - *off,
+            "%-6d | %-8.3f | %-8.3f | %-8.3f | %-8.3f | %-8.3f | %-8.3f | %-8.3f | %-8.3f | %-8.3f%s",
+            n, avl_ins_ms, avl_srch_ms, trie_ins_ms, qsort_ms, msort_ms, bsearch_ms, sq_ms, bfs_ms, dijkstra_ms, nl);
+        bench_advance_off(off, w, out_size);
+    }
 
     free(path);
     free(arr1);
@@ -171,13 +204,69 @@ static void run_single_size_benchmark(int n) {
     avl_free(avl);
 }
 
+static void append_performance_benchmarks(char *out, size_t out_size, size_t *off, const char *nl) {
+    if (*off < out_size) {
+        int w = snprintf(out + *off, out_size - *off,
+            "==================== PERFORMANS OLCUMLERI (milisaniye) ====================%s"
+            "%-6s | %-8s | %-8s | %-8s | %-8s | %-8s | %-8s | %-8s | %-8s | %-8s%s"
+            "---------------------------------------------------------------------------------------------------%s",
+            nl,
+            "N", "AVL_Ins", "AVL_Srch", "Trie_Ins", "QSort", "MergeSrt", "BinSrch", "Stk+Que", "BFS", "Dijkstra", nl,
+            nl);
+        bench_advance_off(off, w, out_size);
+    }
+    run_single_size_benchmark(100, out, out_size, off, nl);
+    run_single_size_benchmark(500, out, out_size, off, nl);
+    run_single_size_benchmark(1000, out, out_size, off, nl);
+    if (*off < out_size) {
+        int w = snprintf(out + *off, out_size - *off,
+            "===================================================================================================%s",
+            nl);
+        bench_advance_off(off, w, out_size);
+    }
+}
+
+void benchmark_format_complexity_table(char *out, size_t out_size, int use_crlf) {
+    if (out == NULL || out_size == 0) {
+        return;
+    }
+    out[0] = '\0';
+    size_t off = 0;
+    append_complexity_table(out, out_size, &off, use_crlf ? "\r\n" : "\n");
+}
+
+void benchmark_format_performance_report(char *out, size_t out_size, int use_crlf) {
+    if (out == NULL || out_size == 0) {
+        return;
+    }
+    out[0] = '\0';
+    size_t off = 0;
+    append_performance_benchmarks(out, out_size, &off, use_crlf ? "\r\n" : "\n");
+}
+
+void benchmark_format_full_report(char *out, size_t out_size, int use_crlf) {
+    if (out == NULL || out_size == 0) {
+        return;
+    }
+    const char *nl = use_crlf ? "\r\n" : "\n";
+    out[0] = '\0';
+    size_t off = 0;
+    append_complexity_table(out, out_size, &off, nl);
+    if (off < out_size) {
+        int w = snprintf(out + off, out_size - off, "%s", nl);
+        bench_advance_off(&off, w, out_size);
+    }
+    append_performance_benchmarks(out, out_size, &off, nl);
+}
+
+void print_complexity_table(void) {
+    char buf[4096];
+    benchmark_format_complexity_table(buf, sizeof(buf), 0);
+    printf("\n%s", buf);
+}
+
 void run_performance_benchmarks(void) {
-    printf("\n==================== PERFORMANS OLCUMLERI (milisaniye) ====================\n");
-    printf("%-6s | %-8s | %-8s | %-8s | %-8s | %-8s | %-8s | %-8s | %-8s | %-8s\n",
-           "N", "AVL_Ins", "AVL_Srch", "Trie_Ins", "QSort", "MergeSrt", "BinSrch", "Stk+Que", "BFS", "Dijkstra");
-    printf("---------------------------------------------------------------------------------------------------\n");
-    run_single_size_benchmark(100);
-    run_single_size_benchmark(500);
-    run_single_size_benchmark(1000);
-    printf("===================================================================================================\n");
+    char buf[4096];
+    benchmark_format_performance_report(buf, sizeof(buf), 0);
+    printf("\n%s", buf);
 }

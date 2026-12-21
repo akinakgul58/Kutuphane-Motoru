@@ -117,6 +117,9 @@ int queue_pop_book_waiter(ResQueue *q, int book_id, int *out_member_id) {
 }
 
 int queue_has_member_for_book(const ResQueue *q, int book_id, int member_id) {
+    if (q == NULL) {
+        return 0;
+    }
     QueueNode *curr = q->front;
     while (curr != NULL) {
         if (curr->data.book_id == book_id && curr->data.member_id == member_id) {
@@ -125,6 +128,108 @@ int queue_has_member_for_book(const ResQueue *q, int book_id, int member_id) {
         curr = curr->next;
     }
     return 0;
+}
+
+int queue_has_waiter_for_book(const ResQueue *q, int book_id) {
+    if (q == NULL) {
+        return 0;
+    }
+    const QueueNode *curr = q->front;
+    while (curr != NULL) {
+        if (curr->data.book_id == book_id) {
+            return 1;
+        }
+        curr = curr->next;
+    }
+    return 0;
+}
+
+int queue_position_for_member_book(const ResQueue *q, int book_id, int member_id) {
+    if (q == NULL) {
+        return 0;
+    }
+    int pos = 0;
+    const QueueNode *curr = q->front;
+    while (curr != NULL) {
+        if (curr->data.book_id == book_id) {
+            pos++;
+            if (curr->data.member_id == member_id) {
+                return pos;
+            }
+        }
+        curr = curr->next;
+    }
+    return 0;
+}
+
+int queue_remove_member_for_book(ResQueue *q, int book_id, int member_id) {
+    if (q == NULL) {
+        return 0;
+    }
+    QueueNode *curr = q->front;
+    QueueNode *prev = NULL;
+    while (curr != NULL) {
+        if (curr->data.book_id == book_id && curr->data.member_id == member_id) {
+            if (prev == NULL) {
+                q->front = curr->next;
+            } else {
+                prev->next = curr->next;
+            }
+            if (curr == q->rear) {
+                q->rear = prev;
+            }
+            free(curr);
+            q->size--;
+            return 1;
+        }
+        prev = curr;
+        curr = curr->next;
+    }
+    return 0;
+}
+
+int queue_count_by_member(const ResQueue *q, int member_id) {
+    if (q == NULL) {
+        return 0;
+    }
+    int count = 0;
+    const QueueNode *curr = q->front;
+    while (curr != NULL) {
+        if (curr->data.member_id == member_id) {
+            count++;
+        }
+        curr = curr->next;
+    }
+    return count;
+}
+
+int queue_remove_by_member(ResQueue *q, int member_id) {
+    if (q == NULL) {
+        return 0;
+    }
+    int removed = 0;
+    QueueNode *curr = q->front;
+    QueueNode *prev = NULL;
+    while (curr != NULL) {
+        QueueNode *next = curr->next;
+        if (curr->data.member_id == member_id) {
+            if (prev == NULL) {
+                q->front = next;
+            } else {
+                prev->next = next;
+            }
+            if (curr == q->rear) {
+                q->rear = prev;
+            }
+            free(curr);
+            q->size--;
+            removed++;
+        } else {
+            prev = curr;
+        }
+        curr = next;
+    }
+    return removed;
 }
 
 void queue_print(const ResQueue *q) {
@@ -138,6 +243,27 @@ void queue_print(const ResQueue *q) {
         printf("  %d. Sira -> Kitap ID: %d | Bekleyen Uye ID: %d\n",
                pos++, curr->data.book_id, curr->data.member_id);
         curr = curr->next;
+    }
+}
+
+void queue_print_for_member(const ResQueue *q, int member_id) {
+    if (q == NULL || queue_is_empty(q)) {
+        printf("Bekleme kuyrugunda kaydiniz bulunmamaktadir.\n");
+        return;
+    }
+    const QueueNode *curr = q->front;
+    int found = 0;
+    while (curr != NULL) {
+        if (curr->data.member_id == member_id) {
+            int pos = queue_position_for_member_book(q, curr->data.book_id, member_id);
+            printf("  Kitap ID: %d | Kuyruktaki Siraniz: %d. sira\n",
+                   curr->data.book_id, pos);
+            found++;
+        }
+        curr = curr->next;
+    }
+    if (found == 0) {
+        printf("Bekleme kuyrugunda kaydiniz bulunmamaktadir.\n");
     }
 }
 

@@ -34,20 +34,28 @@ int graph_find_vertex(const BookGraph *g, int book_id) {
 }
 
 int graph_get_or_add_vertex(BookGraph *g, int book_id) {
+    if (g == NULL) {
+        return -1;
+    }
     int idx = graph_find_vertex(g, book_id);
     if (idx != -1) {
         return idx;
     }
     if (g->num_vertices >= g->max_vertices) {
         int new_cap = g->max_vertices * 2;
-        int *new_ids = (int *)realloc(g->book_ids, sizeof(int) * (size_t)new_cap);
-        AdjNode **new_head = (AdjNode **)realloc(g->head, sizeof(AdjNode *) * (size_t)new_cap);
+        int *new_ids = (int *)malloc(sizeof(int) * (size_t)new_cap);
+        AdjNode **new_head = (AdjNode **)calloc((size_t)new_cap, sizeof(AdjNode *));
         if (new_ids == NULL || new_head == NULL) {
+            free(new_ids);
+            free(new_head);
             return -1;
         }
-        for (int i = g->max_vertices; i < new_cap; i++) {
-            new_head[i] = NULL;
+        for (int i = 0; i < g->num_vertices; i++) {
+            new_ids[i] = g->book_ids[i];
+            new_head[i] = g->head[i];
         }
+        free(g->book_ids);
+        free(g->head);
         g->book_ids = new_ids;
         g->head = new_head;
         g->max_vertices = new_cap;
@@ -91,26 +99,55 @@ void graph_add_edge(BookGraph *g, int book_id_1, int book_id_2, int weight) {
     graph_add_directed_edge(g, v, u, weight);
 }
 
-static int reconstruct_path(const BookGraph *g, const int *parent, int start, int end, int *path_out, int *path_len) {
+static int reconstruct_path(const BookGraph *g, const int *parent, int start, int end,
+                            int *path_out, int max_len, int *path_len) {
     (void)start;
     int count = 0;
     int curr = end;
-    while (curr != -1) {
+    while (curr != -1 && count <= g->num_vertices) {
         count++;
         curr = parent[curr];
     }
-    if (path_out != NULL && path_len != NULL) {
-        *path_len = count;
-        curr = end;
-        for (int i = count - 1; i >= 0; i--) {
-            path_out[i] = g->book_ids[curr];
-            curr = parent[curr];
+    if (path_len != NULL) {
+        *path_len = 0;
+    }
+    if (path_out != NULL && path_len != NULL && max_len > 0 && count > 0) {
+        if (count <= max_len) {
+            *path_len = count;
+            curr = end;
+            for (int i = count - 1; i >= 0 && curr != -1; i--) {
+                path_out[i] = g->book_ids[curr];
+                curr = parent[curr];
+            }
+        } else {
+            int skip = count - max_len;
+            curr = end;
+            for (int i = 0; i < skip && curr != -1; i++) {
+                curr = parent[curr];
+            }
+            *path_len = max_len;
+            for (int i = max_len - 1; i >= 0 && curr != -1; i--) {
+                path_out[i] = g->book_ids[curr];
+                curr = parent[curr];
+            }
         }
     }
     return count - 1;
 }
 
-int graph_bfs_shortest_path(const BookGraph *g, int start_book_id, int end_book_id, int *path_out, int *path_len) {
+int graph_bfs_shortest_path_active(const BookGraph *g, AVLNode *avl_root,
+                                   int start_book_id, int end_book_id,
+                                   int *path_out, int max_len, int *path_len) {
+    if (path_len != NULL) {
+        *path_len = 0;
+    }
+    if (g == NULL) {
+        return -1;
+    }
+    if (avl_root != NULL &&
+        (avl_search(avl_root, start_book_id) == NULL || avl_search(avl_root, end_book_id) == NULL)) {
+        return -1;
+    }
     int start = graph_find_vertex(g, start_book_id);
     int end = graph_find_vertex(g, end_book_id);
     if (start == -1 || end == -1) {
@@ -120,14 +157,19 @@ int graph_bfs_shortest_path(const BookGraph *g, int start_book_id, int end_book_
     int *visited = (int *)calloc((size_t)n, sizeof(int));
     int *parent = (int *)malloc(sizeof(int) * (size_t)n);
     int *queue = (int *)malloc(sizeof(int) * (size_t)n);
-    if (visited == NULL || parent == NULL || queue == NULL) {
+    int *active = (avl_root != NULL) ? (int *)malloc(sizeof(int) * (size_t)n) : NULL;
+    if (visited == NULL || parent == NULL || queue == NULL || (avl_root != NULL && active == NULL)) {
         free(visited);
         free(parent);
         free(queue);
+        free(active);
         return -1;
     }
     for (int i = 0; i < n; i++) {
         parent[i] = -1;
+        if (active != NULL) {
+            active[i] = (avl_search(avl_root, g->book_ids[i]) != NULL) ? 1 : 0;
+        }
     }
 
     int front = 0;
@@ -145,7 +187,7 @@ int graph_bfs_shortest_path(const BookGraph *g, int start_book_id, int end_book_
         AdjNode *adj = g->head[u];
         while (adj != NULL) {
             int v = adj->dest_index;
-            if (!visited[v]) {
+            if (!visited[v] && (active == NULL || active[v])) {
                 visited[v] = 1;
                 parent[v] = u;
                 queue[rear++] = v;
@@ -156,16 +198,35 @@ int graph_bfs_shortest_path(const BookGraph *g, int start_book_id, int end_book_
 
     int hops = -1;
     if (found) {
-        hops = reconstruct_path(g, parent, start, end, path_out, path_len);
+        hops = reconstruct_path(g, parent, start, end, path_out, max_len, path_len);
     }
 
     free(visited);
     free(parent);
     free(queue);
+    free(active);
     return hops;
 }
 
-int graph_dijkstra_shortest_path(const BookGraph *g, int start_book_id, int end_book_id, int *path_out, int *path_len) {
+int graph_bfs_shortest_path(const BookGraph *g, int start_book_id, int end_book_id,
+                            int *path_out, int max_len, int *path_len) {
+    return graph_bfs_shortest_path_active(g, NULL, start_book_id, end_book_id,
+                                          path_out, max_len, path_len);
+}
+
+int graph_dijkstra_shortest_path_active(const BookGraph *g, AVLNode *avl_root,
+                                        int start_book_id, int end_book_id,
+                                        int *path_out, int max_len, int *path_len) {
+    if (path_len != NULL) {
+        *path_len = 0;
+    }
+    if (g == NULL) {
+        return -1;
+    }
+    if (avl_root != NULL &&
+        (avl_search(avl_root, start_book_id) == NULL || avl_search(avl_root, end_book_id) == NULL)) {
+        return -1;
+    }
     int start = graph_find_vertex(g, start_book_id);
     int end = graph_find_vertex(g, end_book_id);
     if (start == -1 || end == -1) {
@@ -175,16 +236,21 @@ int graph_dijkstra_shortest_path(const BookGraph *g, int start_book_id, int end_
     int *dist = (int *)malloc(sizeof(int) * (size_t)n);
     int *visited = (int *)calloc((size_t)n, sizeof(int));
     int *parent = (int *)malloc(sizeof(int) * (size_t)n);
-    if (dist == NULL || visited == NULL || parent == NULL) {
+    int *active = (avl_root != NULL) ? (int *)malloc(sizeof(int) * (size_t)n) : NULL;
+    if (dist == NULL || visited == NULL || parent == NULL || (avl_root != NULL && active == NULL)) {
         free(dist);
         free(visited);
         free(parent);
+        free(active);
         return -1;
     }
 
     for (int i = 0; i < n; i++) {
         dist[i] = INT_MAX;
         parent[i] = -1;
+        if (active != NULL) {
+            active[i] = (avl_search(avl_root, g->book_ids[i]) != NULL) ? 1 : 0;
+        }
     }
     dist[start] = 0;
 
@@ -192,7 +258,7 @@ int graph_dijkstra_shortest_path(const BookGraph *g, int start_book_id, int end_
         int u = -1;
         int min_dist = INT_MAX;
         for (int i = 0; i < n; i++) {
-            if (!visited[i] && dist[i] < min_dist) {
+            if (!visited[i] && (active == NULL || active[i]) && dist[i] < min_dist) {
                 min_dist = dist[i];
                 u = i;
             }
@@ -205,7 +271,9 @@ int graph_dijkstra_shortest_path(const BookGraph *g, int start_book_id, int end_
         AdjNode *adj = g->head[u];
         while (adj != NULL) {
             int v = adj->dest_index;
-            if (!visited[v] && dist[u] != INT_MAX && dist[u] + adj->weight < dist[v]) {
+            if (!visited[v] && (active == NULL || active[v]) &&
+                adj->weight >= 0 && dist[u] <= INT_MAX - adj->weight &&
+                dist[u] + adj->weight < dist[v]) {
                 dist[v] = dist[u] + adj->weight;
                 parent[v] = u;
             }
@@ -216,16 +284,30 @@ int graph_dijkstra_shortest_path(const BookGraph *g, int start_book_id, int end_
     int total_cost = -1;
     if (dist[end] != INT_MAX) {
         total_cost = dist[end];
-        reconstruct_path(g, parent, start, end, path_out, path_len);
+        reconstruct_path(g, parent, start, end, path_out, max_len, path_len);
     }
 
     free(dist);
     free(visited);
     free(parent);
+    free(active);
     return total_cost;
 }
 
+int graph_dijkstra_shortest_path(const BookGraph *g, int start_book_id, int end_book_id,
+                                 int *path_out, int max_len, int *path_len) {
+    return graph_dijkstra_shortest_path_active(g, NULL, start_book_id, end_book_id,
+                                               path_out, max_len, path_len);
+}
+
 void graph_print_recommendations(const BookGraph *g, int start_book_id, AVLNode *avl_root) {
+    if (g == NULL) {
+        return;
+    }
+    if (avl_root != NULL && avl_search(avl_root, start_book_id) == NULL) {
+        printf("ID:%d su an kutuphane katalogunda bulunmamaktadir (silinmis veya kayitsiz).\n", start_book_id);
+        return;
+    }
     int start = graph_find_vertex(g, start_book_id);
     if (start == -1) {
         printf("Bu kitap icin graf iliski kaydi bulunamadi.\n");
@@ -234,13 +316,18 @@ void graph_print_recommendations(const BookGraph *g, int start_book_id, AVLNode 
     int n = g->num_vertices;
     int *dist = (int *)malloc(sizeof(int) * (size_t)n);
     int *visited = (int *)calloc((size_t)n, sizeof(int));
-    if (dist == NULL || visited == NULL) {
+    int *active = (int *)malloc(sizeof(int) * (size_t)n);
+    int *printed = (int *)calloc((size_t)n, sizeof(int));
+    if (dist == NULL || visited == NULL || active == NULL || printed == NULL) {
         free(dist);
         free(visited);
+        free(active);
+        free(printed);
         return;
     }
     for (int i = 0; i < n; i++) {
         dist[i] = INT_MAX;
+        active[i] = (avl_root == NULL || avl_search(avl_root, g->book_ids[i]) != NULL) ? 1 : 0;
     }
     dist[start] = 0;
 
@@ -248,7 +335,7 @@ void graph_print_recommendations(const BookGraph *g, int start_book_id, AVLNode 
         int u = -1;
         int min_dist = INT_MAX;
         for (int i = 0; i < n; i++) {
-            if (!visited[i] && dist[i] < min_dist) {
+            if (!visited[i] && active[i] && dist[i] < min_dist) {
                 min_dist = dist[i];
                 u = i;
             }
@@ -260,7 +347,9 @@ void graph_print_recommendations(const BookGraph *g, int start_book_id, AVLNode 
         AdjNode *adj = g->head[u];
         while (adj != NULL) {
             int v = adj->dest_index;
-            if (!visited[v] && dist[u] != INT_MAX && dist[u] + adj->weight < dist[v]) {
+            if (!visited[v] && active[v] &&
+                adj->weight >= 0 && dist[u] <= INT_MAX - adj->weight &&
+                dist[u] + adj->weight < dist[v]) {
                 dist[v] = dist[u] + adj->weight;
             }
             adj = adj->next;
@@ -269,16 +358,24 @@ void graph_print_recommendations(const BookGraph *g, int start_book_id, AVLNode 
 
     printf("Dijkstra En Yakin Kitap Onerileri (Dusuk maliyet = Guclu benzerlik):\n");
     int shown = 0;
-    for (int target_cost = 1; target_cost <= 20 && shown < 5; target_cost++) {
-        for (int i = 0; i < n && shown < 5; i++) {
-            if (i != start && dist[i] == target_cost) {
-                Book *b = avl_search(avl_root, g->book_ids[i]);
-                if (b != NULL) {
-                    printf("  - [Maliyet: %d] ID:%d | %s (%s - %s)\n",
-                           dist[i], b->id, b->title, b->author, b->category);
-                    shown++;
-                }
+    while (shown < 5) {
+        int best = -1;
+        int best_cost = INT_MAX;
+        for (int i = 0; i < n; i++) {
+            if (i != start && active[i] && !printed[i] && dist[i] < best_cost) {
+                best_cost = dist[i];
+                best = i;
             }
+        }
+        if (best == -1) {
+            break;
+        }
+        printed[best] = 1;
+        Book *b = avl_search(avl_root, g->book_ids[best]);
+        if (b != NULL) {
+            printf("  - [Maliyet: %d] ID:%d | %s (%s - %s)\n",
+                   dist[best], b->id, b->title, b->author, b->category);
+            shown++;
         }
     }
     if (shown == 0) {
@@ -287,6 +384,8 @@ void graph_print_recommendations(const BookGraph *g, int start_book_id, AVLNode 
 
     free(dist);
     free(visited);
+    free(active);
+    free(printed);
 }
 
 void graph_free(BookGraph *g) {

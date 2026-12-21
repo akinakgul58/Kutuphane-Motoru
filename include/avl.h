@@ -15,7 +15,6 @@ AVLNode *avl_delete(AVLNode *root, int id, Book *deleted_book, int *deleted);
 Book *avl_search(AVLNode *root, int id);
 int avl_count(AVLNode *root);
 void avl_to_array(AVLNode *root, Book **arr, int *index);
-void avl_inorder_print(AVLNode *root, int current_member_id, int is_admin);
 void avl_free(AVLNode *root);
 
 #endif

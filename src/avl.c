@@ -1,4 +1,3 @@
-#include <stdio.h>
 #include <stdlib.h>
 #include "avl.h"
 
@@ -62,10 +61,11 @@ static AVLNode *avl_min_value_node(AVLNode *node) {
 
 AVLNode *avl_insert(AVLNode *node, Book book, int *inserted) {
     if (node == NULL) {
+        AVLNode *created = avl_new_node(book);
         if (inserted != NULL) {
-            *inserted = 1;
+            *inserted = (created != NULL) ? 1 : 0;
         }
-        return avl_new_node(book);
+        return created;
     }
 
     if (book.id < node->data.id) {
@@ -188,41 +188,6 @@ void avl_to_array(AVLNode *root, Book **arr, int *index) {
     arr[*index] = &(root->data);
     (*index)++;
     avl_to_array(root->right, arr, index);
-}
-
-void avl_inorder_print(AVLNode *root, int current_member_id, int is_admin) {
-    if (root == NULL) {
-        return;
-    }
-    avl_inorder_print(root->left, current_member_id, is_admin);
-
-    Book *b = &(root->data);
-    char status[64];
-    if (b->is_on_shelf) {
-        snprintf(status, sizeof(status), "Mevcut");
-    } else if (b->borrowed_by_id == current_member_id) {
-        if (b->days_borrowed > 15) {
-            snprintf(status, sizeof(status), "Sizde (%d gun gecikti - Ceza: %d TL)",
-                     b->days_borrowed - 15, (b->days_borrowed - 15) * 5);
-        } else {
-            snprintf(status, sizeof(status), "Sizde (%d gundur)", b->days_borrowed);
-        }
-    } else if (is_admin) {
-        if (b->days_borrowed > 15) {
-            snprintf(status, sizeof(status), "Uye ID:%d (Gecikti: %d TL)",
-                     b->borrowed_by_id, (b->days_borrowed - 15) * 5);
-        } else {
-            snprintf(status, sizeof(status), "Uye ID:%d (%d gun)",
-                     b->borrowed_by_id, b->days_borrowed);
-        }
-    } else {
-        snprintf(status, sizeof(status), "Odunc Alinmis");
-    }
-
-    printf("%-4d | %-28s | %-20s | %-10s | %-4d | %s\n",
-           b->id, b->title, b->author, b->category, b->year, status);
-
-    avl_inorder_print(root->right, current_member_id, is_admin);
 }
 
 void avl_free(AVLNode *root) {

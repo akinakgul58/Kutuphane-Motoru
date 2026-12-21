@@ -1,5 +1,5 @@
-id,username,password,is_admin
-0,admin,admin,1
-1,akin,1234,0
-2,fatih,1234,0
+id,username,password,role
+0,admin,admin,2
+1,akin,1234,1
+2,fatih,1234,1
 3,lwod,123,0

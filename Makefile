@@ -10,7 +10,7 @@ cli:
 	$(CC) $(CFLAGS) src/main.c $(COMMON_SRCS) -o $(CLI_TARGET)
 
 gui:
-	$(CC) $(CFLAGS) src/gui_main.c $(COMMON_SRCS) -o $(GUI_TARGET) -lgdi32 -lcomctl32 -mwindows
+	$(CC) $(CFLAGS) src/gui_main.c $(COMMON_SRCS) -o $(GUI_TARGET) -lgdi32 -lcomctl32 -lm -mwindows
 
 clean:
 	rm -f $(CLI_TARGET) $(CLI_TARGET).exe $(GUI_TARGET) $(GUI_TARGET).exe
