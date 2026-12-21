@@ -51,7 +51,6 @@ mingw32-make gui
 .
 ├── Makefile
 ├── README.md
-├── .gitignore
 ├── include/
 │   ├── book.h          # Book, ActiveLoan, Member, ReadHistory yapıları ve stok/ceza/puan yardımcıları
 │   ├── avl.h           # AVL dengeli arama ağacı arayüzü (ID bazlı indeks)
