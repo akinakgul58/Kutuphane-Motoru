@@ -300,18 +300,15 @@ mingw32-make gui
 
 ## 13. Ekran Görüntüleri
 
-GitHub deposuna ekran görüntülerini eklemek için `docs/screenshots/` klasörüne aşağıdaki görselleri yerleştirip bağlantıları etkinleştirebilirsiniz:
-
-| Ekran | Önerilen Dosya Adı | İçerik |
+| Ekran | Dosya | Görsel |
 | :--- | :--- | :--- |
-| **Giriş Ekranı** | `docs/screenshots/01-login.png` | Rol ipucu ve tema anahtarı ile `VIEW_LOGIN` ekranı |
-| **Ana Ekran (Açık Tema)** | `docs/screenshots/02-main-light.png` | **Canlı Stüdyo** teması, 4 renkli KPI kartı, puan renkleri |
-| **Ana Ekran (Koyu Tema)** | `docs/screenshots/03-main-dark.png` | **Midnight Aurora** teması ve canlı çift Trie araması |
-| **Canlı Graf (BFS vs Dijkstra)** | `docs/screenshots/04-graph.png` | `1 -> 9` sorgusunda mavi BFS ve yeşil Dijkstra yolu |
-| **Big-O & Benchmark** | `docs/screenshots/05-benchmark.png` | `N = 100 / 500 / 1000` ortak performans tablosu |
-| **Gecikenler Raporu** | `docs/screenshots/06-overdue.png` | `QuickSort` ile sıralı cezalı ödünçler (`#7`, `#4`) |
-| **Profilim & Geçmiş** | `docs/screenshots/07-profile.png` | Aktif ödünçler, `+3 Gün` uzatma ve `1–5` puanlama |
-
+| **Giriş Ekranı** | `docs/screenshots/01-login.png` | ![Giriş Ekranı](docs/screenshots/01-login.png) |
+| **Ana Ekran (Açık Tema)** | `docs/screenshots/02-main-light.png` | ![Ana Ekran Açık Tema](docs/screenshots/02-main-light.png) |
+| **Ana Ekran (Koyu Tema)** | `docs/screenshots/03-main-dark.png` | ![Ana Ekran Koyu Tema](docs/screenshots/03-main-dark.png) |
+| **Canlı Graf (BFS vs Dijkstra)** | `docs/screenshots/04-graph.png` | ![Canlı Graf](docs/screenshots/04-graph.png) |
+| **Big-O & Benchmark** | `docs/screenshots/05-benchmark.png` | ![Benchmark](docs/screenshots/05-benchmark.png) |
+| **Gecikenler Raporu** | `docs/screenshots/06-overdue.png` | ![Gecikenler Raporu](docs/screenshots/06-overdue.png) |
+| **Profilim & Geçmiş** | `docs/screenshots/07-profile.png` | ![Profilim ve Geçmiş](docs/screenshots/07-profile.png) |
 ---
 
 ## 14. Ders, Ekip ve İş Bölümü
