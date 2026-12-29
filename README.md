@@ -314,6 +314,13 @@ GitHub deposuna ekran görüntülerini eklemek için `docs/screenshots/` klasör
 
 ---
 
-## 14. Ders ve Proje Bilgisi
+## 14. Ders, Ekip ve İş Bölümü
 
-Bu proje, **Veri Yapıları ve Algoritmalar** dersi final teslimi kapsamında saf **C11** standartlarıyla geliştirilmiştir. Ayrıntılı akademik sunum ve savunma notları proje kök dizinindeki `RAPOR.md` dosyasında yer almaktadır.
+Bu proje, **Veri Yapıları ve Algoritmalar** dersi final teslimi kapsamında saf **C11** standartlarıyla 2 kişilik ekip tarafından geliştirilmiştir. Ayrıntılı akademik sunum ve savunma notları proje kök dizinindeki `RAPOR.md` dosyasında yer almaktadır.
+
+### Ekip Üyeleri ve Görev Dağılımı
+
+| Ad Soyad | Öğrenci No | Sorumlu Olduğu Modüller | Görev Alanı |
+| :--- | :---: | :--- | :--- |
+| **Akın Akgül** | `25120205018` | `avl.c`, `trie.c`, `stack_queue.c`, `sort_search.c` | AVL ağacı, çift Trie arama, Undo Stack, FIFO bekleme kuyruğu, MergeSort, 3-Way QuickSort, Binary Search ve iş kuralları |
+| **Fatih Adanur** | `25120205024` | `graph.c`, `csv_io.c`, `benchmark.c`, `gui_main.c` | Ağırlıklı graf (BFS, Dijkstra, otomatik bağlama), 7 CSV atomik kalıcılık, ortak benchmark modülü, Win32 GUI ve rol/tema ekranları |
