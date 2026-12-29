@@ -2776,66 +2776,37 @@ static void paint_graph_canvas(HDC hdc, int client_w, int client_h) {
         return;
     }
 
-    int slot_vertices[20];
+    int max_cap = g_graph->num_vertices;
+    if (max_cap < 128) {
+        max_cap = 128;
+    }
+    int *slot_vertices = (int *)malloc(sizeof(int) * (size_t)max_cap);
+    POINT *pts = (POINT *)malloc(sizeof(POINT) * (size_t)max_cap);
+    if (slot_vertices == NULL || pts == NULL) {
+        free(slot_vertices);
+        free(pts);
+        SelectObject(hdc, old_font);
+        return;
+    }
+
     int count = 0;
-    int total_active_nodes = 0;
     for (int i = 0; i < g_graph->num_vertices; i++) {
         if (avl_search(g_avl_root, g_graph->book_ids[i]) != NULL) {
-            total_active_nodes++;
-        }
-    }
-
-    /* 1) Once aktif Dijkstra ve BFS yolundaki dugumleri yerlestir */
-    for (int i = 0; i < g_vis_path_len && count < 20; i++) {
-        int v = graph_find_vertex(g_graph, g_vis_path[i]);
-        if (v != -1 && avl_search(g_avl_root, g_graph->book_ids[v]) != NULL &&
-            find_canvas_slot(slot_vertices, count, v) == -1) {
-            slot_vertices[count++] = v;
-        }
-    }
-    for (int i = 0; i < g_vis_bfs_path_len && count < 20; i++) {
-        int v = graph_find_vertex(g_graph, g_vis_bfs_path[i]);
-        if (v != -1 && avl_search(g_avl_root, g_graph->book_ids[v]) != NULL &&
-            find_canvas_slot(slot_vertices, count, v) == -1) {
-            slot_vertices[count++] = v;
-        }
-    }
-
-    /* 2) Odak dugum ve dogrudan komsulari */
-    if (g_vis_focus_id > 0 && count < 20) {
-        int fv = graph_find_vertex(g_graph, g_vis_focus_id);
-        if (fv != -1 && avl_search(g_avl_root, g_graph->book_ids[fv]) != NULL) {
-            if (find_canvas_slot(slot_vertices, count, fv) == -1) {
-                slot_vertices[count++] = fv;
-            }
-            AdjNode *adj = g_graph->head[fv];
-            while (adj != NULL && count < 20) {
-                int nb = adj->dest_index;
-                if (avl_search(g_avl_root, g_graph->book_ids[nb]) != NULL &&
-                    find_canvas_slot(slot_vertices, count, nb) == -1) {
-                    slot_vertices[count++] = nb;
-                }
-                adj = adj->next;
-            }
-        }
-    }
-
-    /* 3) Kalan slotlari graf dugumleriyle doldur (okunabilirlik icin maks 20 dugum) */
-    for (int i = 0; i < g_graph->num_vertices && count < 20; i++) {
-        if (avl_search(g_avl_root, g_graph->book_ids[i]) != NULL &&
-            find_canvas_slot(slot_vertices, count, i) == -1) {
             slot_vertices[count++] = i;
         }
     }
     if (count == 0) {
+        free(slot_vertices);
+        free(pts);
         SelectObject(hdc, old_font);
         return;
     }
-    if (total_active_nodes > count) {
+
+    /* Baslikta toplam aktif dugum ve kenar bilgisini goster */
+    {
         char hdr_info[96];
         snprintf(hdr_info, sizeof(hdr_info),
-                 "CANLI KITAP ILISKI GRAFI (%d / %d Dugum Gorunuyor)",
-                 count, total_active_nodes);
+                 "CANLI KITAP ILISKI GRAFI (%d Aktif Dugum)", count);
         HBRUSH hbr = CreateSolidBrush(card_bg);
         FillRect(hdc, &hdr_rc, hbr);
         DeleteObject(hbr);
@@ -2845,25 +2816,65 @@ static void paint_graph_canvas(HDC hdc, int client_w, int client_h) {
         SelectObject(hdc, g_font_small);
     }
 
-    int graph_top = panel_y + 58;
-    int graph_h = panel_h - 68;
+    int footer_h = 24;
+    int graph_top = panel_y + 56;
+    int graph_h = panel_h - 62 - footer_h;
+    if (graph_h < 140) {
+        graph_h = 140;
+    }
     int cx = panel_x + panel_w / 2;
     int cy = graph_top + graph_h / 2;
-    int avail_w = panel_w - 56;
-    int avail_h = graph_h - 20;
-    int min_dim = (avail_w < avail_h) ? avail_w : avail_h;
-    int radius = min_dim / 2 - 20;
-    if (radius < 60) {
-        radius = 60;
+
+    int node_r = (count <= 16) ? 17 : ((count <= 36) ? 14 : 11);
+    int rx = (panel_w - 36) / 2 - node_r;
+    int ry = (graph_h - 16) / 2 - node_r;
+    if (rx < 60) {
+        rx = 60;
+    }
+    if (ry < 54) {
+        ry = 54;
     }
 
-    POINT pts[20];
-    for (int s = 0; s < count; s++) {
-        double angle = -PI_VAL / 2.0 + (2.0 * PI_VAL * (double)s) / (double)count;
-        pts[s].x = cx + (int)(cos(angle) * (double)radius);
-        pts[s].y = cy + (int)(sin(angle) * (double)radius);
+    if (count <= 16) {
+        for (int s = 0; s < count; s++) {
+            double angle = -PI_VAL / 2.0 + (2.0 * PI_VAL * (double)s) / (double)count;
+            pts[s].x = cx + (int)(cos(angle) * (double)rx);
+            pts[s].y = cy + (int)(sin(angle) * (double)ry);
+        }
+    } else {
+        /* 17+ dugumde cift esmerkezli eliptik halka: ic halka + acisal kaydirilmis dis halka */
+        int inner_n = count / 3;
+        if (inner_n < 8) {
+            inner_n = 8;
+        }
+        if (inner_n > 14) {
+            inner_n = 14;
+        }
+        if (inner_n >= count) {
+            inner_n = count / 2;
+        }
+        int outer_n = count - inner_n;
+        double rx_in = (double)rx * 0.54;
+        double ry_in = (double)ry * 0.54;
+        for (int s = 0; s < inner_n; s++) {
+            double angle = -PI_VAL / 2.0 + (2.0 * PI_VAL * (double)s) / (double)inner_n;
+            pts[s].x = cx + (int)(cos(angle) * rx_in);
+            pts[s].y = cy + (int)(sin(angle) * ry_in);
+        }
+        double outer_offset = PI_VAL / (double)outer_n;
+        for (int s = 0; s < outer_n; s++) {
+            double angle = -PI_VAL / 2.0 + outer_offset + (2.0 * PI_VAL * (double)s) / (double)outer_n;
+            pts[inner_n + s].x = cx + (int)(cos(angle) * (double)rx);
+            pts[inner_n + s].y = cy + (int)(sin(angle) * (double)ry);
+        }
     }
 
+    int show_all_weights = (count <= 18);
+
+    /* Katman 1: Normal (vurgusuz) kenarlar */
+    SelectObject(hdc, g_font_small);
+    HPEN normal_pen = CreatePen(PS_SOLID, 1, t->graph_edge);
+    HGDIOBJ old_norm_pen = SelectObject(hdc, normal_pen);
     for (int s1 = 0; s1 < count; s1++) {
         int u = slot_vertices[s1];
         int id1 = g_graph->book_ids[u];
@@ -2872,81 +2883,155 @@ static void paint_graph_canvas(HDC hdc, int client_w, int client_h) {
             int s2 = find_canvas_slot(slot_vertices, count, adj->dest_index);
             if (s2 != -1 && s1 < s2) {
                 int id2 = g_graph->book_ids[adj->dest_index];
-                int on_dijkstra = is_edge_on_vis_path(id1, id2);
-                int on_bfs = is_edge_on_bfs_path(id1, id2);
-                int active_edge = on_dijkstra || on_bfs;
-                COLORREF edge_col = on_dijkstra
-                    ? t->graph_dijkstra
-                    : (on_bfs ? t->graph_bfs : t->graph_edge);
-
-                HPEN edge_pen = CreatePen(
-                    PS_SOLID,
-                    active_edge ? 3 : 1,
-                    edge_col
-                );
-                HGDIOBJ old_p = SelectObject(hdc, edge_pen);
-                MoveToEx(hdc, pts[s1].x, pts[s1].y, NULL);
-                LineTo(hdc, pts[s2].x, pts[s2].y);
-                SelectObject(hdc, old_p);
-                DeleteObject(edge_pen);
-
-                int mx = (pts[s1].x + pts[s2].x) / 2;
-                int my = (pts[s1].y + pts[s2].y) / 2;
-                draw_round_card(hdc, mx - 10, my - 9, 20, 18,
-                                active_edge ? edge_col : t->graph_node_fill,
-                                active_edge ? edge_col : t->graph_node_border, 6);
-                char wbuf[16];
-                snprintf(wbuf, sizeof(wbuf), "%d", adj->weight);
-                SetTextColor(hdc, active_edge ? t->graph_badge_fg : txt_main);
-                RECT wrc = {mx - 10, my - 9, mx + 10, my + 9};
-                DrawTextA(hdc, wbuf, -1, &wrc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                if (!is_edge_on_vis_path(id1, id2) && !is_edge_on_bfs_path(id1, id2)) {
+                    MoveToEx(hdc, pts[s1].x, pts[s1].y, NULL);
+                    LineTo(hdc, pts[s2].x, pts[s2].y);
+                }
             }
             adj = adj->next;
         }
     }
+    SelectObject(hdc, old_norm_pen);
+    DeleteObject(normal_pen);
 
-    SelectObject(hdc, g_font_bold);
-    for (int s = 0; s < count; s++) {
-        int bid = g_graph->book_ids[slot_vertices[s]];
-        int on_dijkstra = is_node_on_vis_path(bid);
-        int on_bfs = is_node_on_bfs_path(bid);
-        int is_end = is_path_endpoint(bid) || (bid == g_vis_focus_id);
-
-        COLORREF node_fill = t->graph_node_fill;
-        COLORREF node_border = t->graph_node_border;
-        COLORREF node_txt = t->text_main;
-
-        if (is_end) {
-            node_fill = t->graph_endpoint;
-            node_border = t->graph_endpoint;
-            node_txt = t->graph_badge_fg;
-        } else if (on_dijkstra) {
-            node_fill = t->graph_dijkstra;
-            node_border = t->graph_dijkstra;
-            node_txt = t->graph_badge_fg;
-        } else if (on_bfs) {
-            node_fill = t->graph_bfs;
-            node_border = t->graph_bfs;
-            node_txt = t->graph_badge_fg;
+    if (show_all_weights) {
+        for (int s1 = 0; s1 < count; s1++) {
+            int u = slot_vertices[s1];
+            int id1 = g_graph->book_ids[u];
+            AdjNode *adj = g_graph->head[u];
+            while (adj != NULL) {
+                int s2 = find_canvas_slot(slot_vertices, count, adj->dest_index);
+                if (s2 != -1 && s1 < s2) {
+                    int id2 = g_graph->book_ids[adj->dest_index];
+                    if (!is_edge_on_vis_path(id1, id2) && !is_edge_on_bfs_path(id1, id2)) {
+                        int mx = (pts[s1].x + pts[s2].x) / 2;
+                        int my = (pts[s1].y + pts[s2].y) / 2;
+                        draw_round_card(hdc, mx - 9, my - 8, 18, 16,
+                                        t->graph_node_fill, t->graph_node_border, 5);
+                        char wbuf[16];
+                        snprintf(wbuf, sizeof(wbuf), "%d", adj->weight);
+                        SetTextColor(hdc, txt_main);
+                        RECT wrc = {mx - 9, my - 8, mx + 9, my + 8};
+                        DrawTextA(hdc, wbuf, -1, &wrc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    }
+                }
+                adj = adj->next;
+            }
         }
-
-        HBRUSH nbr = CreateSolidBrush(node_fill);
-        HPEN npen = CreatePen(PS_SOLID, 2, node_border);
-        HGDIOBJ ob = SelectObject(hdc, nbr);
-        HGDIOBJ op = SelectObject(hdc, npen);
-        Ellipse(hdc, pts[s].x - 18, pts[s].y - 18, pts[s].x + 18, pts[s].y + 18);
-        SelectObject(hdc, ob);
-        SelectObject(hdc, op);
-        DeleteObject(nbr);
-        DeleteObject(npen);
-
-        char idbuf[16];
-        snprintf(idbuf, sizeof(idbuf), "%d", bid);
-        SetTextColor(hdc, node_txt);
-        RECT nrc = {pts[s].x - 18, pts[s].y - 18, pts[s].x + 18, pts[s].y + 18};
-        DrawTextA(hdc, idbuf, -1, &nrc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
 
+    /* Katman 2: Vurgulanan BFS ve Dijkstra yol kenarlari (en ustte) */
+    for (int pass = 0; pass < 2; pass++) {
+        for (int s1 = 0; s1 < count; s1++) {
+            int u = slot_vertices[s1];
+            int id1 = g_graph->book_ids[u];
+            AdjNode *adj = g_graph->head[u];
+            while (adj != NULL) {
+                int s2 = find_canvas_slot(slot_vertices, count, adj->dest_index);
+                if (s2 != -1 && s1 < s2) {
+                    int id2 = g_graph->book_ids[adj->dest_index];
+                    int on_dijkstra = is_edge_on_vis_path(id1, id2);
+                    int on_bfs = is_edge_on_bfs_path(id1, id2);
+                    /* pass 0 = yalnizca BFS, pass 1 = Dijkstra (en ust katman) */
+                    int draw_now = (pass == 0) ? (on_bfs && !on_dijkstra) : on_dijkstra;
+                    if (draw_now) {
+                        COLORREF edge_col = on_dijkstra ? t->graph_dijkstra : t->graph_bfs;
+                        HPEN edge_pen = CreatePen(PS_SOLID, 3, edge_col);
+                        HGDIOBJ old_p = SelectObject(hdc, edge_pen);
+                        MoveToEx(hdc, pts[s1].x, pts[s1].y, NULL);
+                        LineTo(hdc, pts[s2].x, pts[s2].y);
+                        SelectObject(hdc, old_p);
+                        DeleteObject(edge_pen);
+
+                        int mx = (pts[s1].x + pts[s2].x) / 2;
+                        int my = (pts[s1].y + pts[s2].y) / 2;
+                        draw_round_card(hdc, mx - 10, my - 9, 20, 18, edge_col, edge_col, 6);
+                        char wbuf[16];
+                        snprintf(wbuf, sizeof(wbuf), "%d", adj->weight);
+                        SetTextColor(hdc, t->graph_badge_fg);
+                        RECT wrc = {mx - 10, my - 9, mx + 10, my + 9};
+                        DrawTextA(hdc, wbuf, -1, &wrc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                    }
+                }
+                adj = adj->next;
+            }
+        }
+    }
+
+    /* Katman 3: Dugumler (once normal dugumler, sonra yol/odak dugumleri ustte) */
+    SelectObject(hdc, (count <= 24) ? g_font_bold : g_font_small);
+    for (int pass = 0; pass < 2; pass++) {
+        for (int s = 0; s < count; s++) {
+            int bid = g_graph->book_ids[slot_vertices[s]];
+            int on_dijkstra = is_node_on_vis_path(bid);
+            int on_bfs = is_node_on_bfs_path(bid);
+            int is_end = is_path_endpoint(bid) || (bid == g_vis_focus_id);
+            int is_highlighted = is_end || on_dijkstra || on_bfs;
+            if ((pass == 0 && is_highlighted) || (pass == 1 && !is_highlighted)) {
+                continue;
+            }
+
+            COLORREF node_fill = t->graph_node_fill;
+            COLORREF node_border = t->graph_node_border;
+            COLORREF node_txt = t->text_main;
+            int r = is_highlighted ? (node_r + 2) : node_r;
+
+            if (is_end) {
+                node_fill = t->graph_endpoint;
+                node_border = t->graph_endpoint;
+                node_txt = t->graph_badge_fg;
+            } else if (on_dijkstra) {
+                node_fill = t->graph_dijkstra;
+                node_border = t->graph_dijkstra;
+                node_txt = t->graph_badge_fg;
+            } else if (on_bfs) {
+                node_fill = t->graph_bfs;
+                node_border = t->graph_bfs;
+                node_txt = t->graph_badge_fg;
+            }
+
+            HBRUSH nbr = CreateSolidBrush(node_fill);
+            HPEN npen = CreatePen(PS_SOLID, is_highlighted ? 2 : 1, node_border);
+            HGDIOBJ ob = SelectObject(hdc, nbr);
+            HGDIOBJ op = SelectObject(hdc, npen);
+            Ellipse(hdc, pts[s].x - r, pts[s].y - r, pts[s].x + r, pts[s].y + r);
+            SelectObject(hdc, ob);
+            SelectObject(hdc, op);
+            DeleteObject(nbr);
+            DeleteObject(npen);
+
+            char idbuf[16];
+            snprintf(idbuf, sizeof(idbuf), "%d", bid);
+            SetTextColor(hdc, node_txt);
+            RECT nrc = {pts[s].x - r, pts[s].y - r, pts[s].x + r, pts[s].y + r};
+            DrawTextA(hdc, idbuf, -1, &nrc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        }
+    }
+
+    /* Alt bilgi seridi: secili / baslangic / hedef kitap adi */
+    char foot_buf[320] = "";
+    if (g_vis_path_len >= 2) {
+        Book *b_src = avl_search(g_avl_root, g_vis_path[0]);
+        Book *b_dst = avl_search(g_avl_root, g_vis_path[g_vis_path_len - 1]);
+        snprintf(foot_buf, sizeof(foot_buf), "Aktif Yol: [#%d %s] -> [#%d %s]",
+                 g_vis_path[0], b_src ? b_src->title : "?",
+                 g_vis_path[g_vis_path_len - 1], b_dst ? b_dst->title : "?");
+    } else if (g_vis_focus_id > 0) {
+        Book *b_foc = avl_search(g_avl_root, g_vis_focus_id);
+        if (b_foc != NULL) {
+            snprintf(foot_buf, sizeof(foot_buf), "Odak Kitap: [#%d %s] (%s)",
+                     b_foc->id, b_foc->title, b_foc->author);
+        }
+    }
+    if (foot_buf[0] != '\0') {
+        SelectObject(hdc, g_font_small);
+        SetTextColor(hdc, txt_main);
+        RECT foot_rc = {panel_x + 14, panel_y + panel_h - footer_h - 2, panel_x + panel_w - 14, panel_y + panel_h - 4};
+        DrawTextA(hdc, foot_buf, -1, &foot_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    }
+
+    free(slot_vertices);
+    free(pts);
     SelectObject(hdc, old_font);
 }
 
@@ -6962,10 +7047,10 @@ static void init_ui_controls(HWND hwnd, HINSTANCE hInst) {
     hBtnReturn = CreateWindowExA(0, "BUTTON", "Secili Kitabi Iade Et", WS_CHILD | BS_OWNERDRAW, 287, 528, 195, 34, hwnd, (HMENU)(INT_PTR)IDC_BTN_RETURN, hInst, NULL);
     add_dash_ctrl(hBtnReturn, g_font_bold);
 
-    hBtnQueue = CreateWindowExA(0, "BUTTON", "Bekleme Kuyrugu (FIFO Queue)", WS_CHILD | BS_OWNERDRAW, 494, 528, 235, 34, hwnd, (HMENU)(INT_PTR)IDC_BTN_QUEUE_VIEW, hInst, NULL);
+    hBtnQueue = CreateWindowExA(0, "BUTTON", "Bekleme Kuyrugu", WS_CHILD | BS_OWNERDRAW, 494, 528, 235, 34, hwnd, (HMENU)(INT_PTR)IDC_BTN_QUEUE_VIEW, hInst, NULL);
     add_dash_ctrl(hBtnQueue, g_font_bold);
 
-    hBtnGraph = CreateWindowExA(0, "BUTTON", "Kitap Oneri Grafi (BFS & Dijkstra)", WS_CHILD | BS_OWNERDRAW, 741, 528, 299, 34, hwnd, (HMENU)(INT_PTR)IDC_BTN_GRAPH_VIEW, hInst, NULL);
+    hBtnGraph = CreateWindowExA(0, "BUTTON", "Kitap Oneri Grafi", WS_CHILD | BS_OWNERDRAW, 741, 528, 299, 34, hwnd, (HMENU)(INT_PTR)IDC_BTN_GRAPH_VIEW, hInst, NULL);
     add_dash_ctrl(hBtnGraph, g_font_bold);
 
     hLblAdminHdr = CreateWindowExA(0, "STATIC", "YONETICI KONTROL PANELI (AVL Ekle/Sil  |  Stok & Kategori  |  Stack Undo  |  Kullanici Yonetimi)", WS_CHILD | SS_NOPREFIX, 34, 584, 990, 20, hwnd, NULL, hInst, NULL);
@@ -7011,10 +7096,10 @@ static void init_ui_controls(HWND hwnd, HINSTANCE hInst) {
     hBtnDelBook = CreateWindowExA(0, "BUTTON", "Secili Kitabi Sil", WS_CHILD | BS_OWNERDRAW, 34, 649, 195, 30, hwnd, (HMENU)(INT_PTR)IDC_BTN_DEL_BOOK, hInst, NULL);
     add_admin_ctrl(hBtnDelBook, g_font_bold);
 
-    hBtnUndoDel = CreateWindowExA(0, "BUTTON", "Son Silineni Geri Al (Stack Undo)", WS_CHILD | BS_OWNERDRAW, 241, 649, 255, 30, hwnd, (HMENU)(INT_PTR)IDC_BTN_UNDO_DEL, hInst, NULL);
+    hBtnUndoDel = CreateWindowExA(0, "BUTTON", "Son Silineni Geri Al", WS_CHILD | BS_OWNERDRAW, 241, 649, 255, 30, hwnd, (HMENU)(INT_PTR)IDC_BTN_UNDO_DEL, hInst, NULL);
     add_admin_ctrl(hBtnUndoDel, g_font_bold);
 
-    hBtnOverdue = CreateWindowExA(0, "BUTTON", "Gecikenler ve Ceza Raporu (QuickSort)", WS_CHILD | BS_OWNERDRAW, 508, 649, 295, 30, hwnd, (HMENU)(INT_PTR)IDC_BTN_OVERDUE, hInst, NULL);
+    hBtnOverdue = CreateWindowExA(0, "BUTTON", "Gecikenler ve Ceza Raporu", WS_CHILD | BS_OWNERDRAW, 508, 649, 295, 30, hwnd, (HMENU)(INT_PTR)IDC_BTN_OVERDUE, hInst, NULL);
     add_admin_ctrl(hBtnOverdue, g_font_bold);
 
     hBtnUsers = CreateWindowExA(0, "BUTTON", "Kullanici Yonetimi", WS_CHILD | BS_OWNERDRAW, 815, 649, 212, 30, hwnd, (HMENU)(INT_PTR)IDC_BTN_USERS, hInst, NULL);
@@ -8405,14 +8490,21 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
                     if (inserted) {
                         trie_insert_text(g_trie_root, b.title, b.id);
                         trie_insert_text(g_author_trie, b.author, b.id);
+                        int added_edges = graph_auto_connect_book(g_graph, g_avl_root, &b);
                         csv_save_books(BOOKS_FILE, g_avl_root);
+                        if (added_edges > 0) {
+                            csv_save_relations(RELATIONS_FILE, g_graph);
+                        }
+                        if (g_hwnd_graph != NULL && IsWindow(g_hwnd_graph)) {
+                            InvalidateRect(g_hwnd_graph, NULL, FALSE);
+                        }
                         SetWindowTextA(hEditAddTitle, "");
                         SetWindowTextA(hEditAddAuthor, "");
                         SetWindowTextA(hEditAddCopies, "1");
                         refresh_book_list();
-                        char msg[180];
-                        snprintf(msg, sizeof(msg), "Yeni kitap AVL ve Trie yapilarina eklendi (ID:%d, Adet:%d).",
-                                 b.id, b.total_copies);
+                        char msg[196];
+                        snprintf(msg, sizeof(msg), "Yeni kitap AVL, Trie ve Grafa eklendi (ID:%d, Adet:%d, Bag:%d).",
+                                 b.id, b.total_copies, added_edges);
                         set_status_ex(msg, STATUS_OK);
                     }
                     break;

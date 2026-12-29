@@ -1784,8 +1784,13 @@ int main(void) {
             if (inserted) {
                 trie_insert_text(trie_root, b.title, b.id);
                 trie_insert_text(author_trie, b.author, b.id);
+                int added_edges = graph_auto_connect_book(graph, avl_root, &b);
                 csv_save_books(BOOKS_FILE, avl_root);
-                printf("Kitap eklendi (ID: %d | Kategori: %s | Adet: %d).\n", b.id, b.category, b.total_copies);
+                if (added_edges > 0) {
+                    csv_save_relations(RELATIONS_FILE, graph);
+                }
+                printf("Kitap eklendi (ID: %d | Kategori: %s | Adet: %d | Graf Baglantisi: %d).\n",
+                       b.id, b.category, b.total_copies, added_edges);
             }
         } else if (choice == 11 && member_is_staff(&active_member)) {
             int id = read_int_strict("Silinecek Kitap ID: ", -1);

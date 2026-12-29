@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <limits.h>
+#include <ctype.h>
 #include "graph.h"
 
 BookGraph *graph_create(int initial_capacity) {
@@ -97,6 +98,132 @@ void graph_add_edge(BookGraph *g, int book_id_1, int book_id_2, int weight) {
     }
     graph_add_directed_edge(g, u, v, weight);
     graph_add_directed_edge(g, v, u, weight);
+}
+
+static int graph_str_eq_nocase(const char *a, const char *b) {
+    if (a == NULL || b == NULL) {
+        return 0;
+    }
+    while (*a != '\0' && *b != '\0') {
+        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) {
+            return 0;
+        }
+        a++;
+        b++;
+    }
+    return (*a == '\0' && *b == '\0');
+}
+
+static int graph_abs_diff(int a, int b) {
+    return (a >= b) ? (a - b) : (b - a);
+}
+
+int graph_auto_connect_book(BookGraph *g, AVLNode *avl_root, const Book *new_book) {
+    if (g == NULL || avl_root == NULL || new_book == NULL) {
+        return 0;
+    }
+    int total = avl_count(avl_root);
+    if (total <= 1) {
+        return 0;
+    }
+    Book **books = (Book **)malloc(sizeof(Book *) * (size_t)total);
+    if (books == NULL) {
+        return 0;
+    }
+    int count = 0;
+    avl_to_array(avl_root, books, &count);
+
+    int chosen_id[2] = {-1, -1};
+    int chosen_weight[2] = {0, 0};
+    int chosen_cnt = 0;
+
+    /* 1) Ayni yazar: en fazla 2 farkli kitap (agirlik 2), yayin yili en yakin tercih */
+    while (chosen_cnt < 2 && new_book->author[0] != '\0') {
+        int best_id = -1;
+        int best_diff = INT_MAX;
+        for (int i = 0; i < count; i++) {
+            const Book *cand = books[i];
+            if (cand == NULL || cand->id == new_book->id) {
+                continue;
+            }
+            if ((chosen_cnt > 0 && cand->id == chosen_id[0]) ||
+                avl_search(avl_root, cand->id) == NULL) {
+                continue;
+            }
+            if (graph_str_eq_nocase(cand->author, new_book->author)) {
+                int diff = graph_abs_diff(cand->year, new_book->year);
+                if (best_id == -1 || diff < best_diff || (diff == best_diff && cand->id < best_id)) {
+                    best_id = cand->id;
+                    best_diff = diff;
+                }
+            }
+        }
+        if (best_id == -1) {
+            break;
+        }
+        chosen_id[chosen_cnt] = best_id;
+        chosen_weight[chosen_cnt] = 2;
+        chosen_cnt++;
+    }
+
+    /* 2) Baglanti sayisi < 2 ise ayni kategori: yayin yili en yakin (agirlik 4) */
+    while (chosen_cnt < 2 && new_book->category[0] != '\0') {
+        int best_id = -1;
+        int best_diff = INT_MAX;
+        for (int i = 0; i < count; i++) {
+            const Book *cand = books[i];
+            if (cand == NULL || cand->id == new_book->id) {
+                continue;
+            }
+            if ((chosen_cnt > 0 && cand->id == chosen_id[0]) ||
+                avl_search(avl_root, cand->id) == NULL) {
+                continue;
+            }
+            if (graph_str_eq_nocase(cand->category, new_book->category)) {
+                int diff = graph_abs_diff(cand->year, new_book->year);
+                if (best_id == -1 || diff < best_diff || (diff == best_diff && cand->id < best_id)) {
+                    best_id = cand->id;
+                    best_diff = diff;
+                }
+            }
+        }
+        if (best_id == -1) {
+            break;
+        }
+        chosen_id[chosen_cnt] = best_id;
+        chosen_weight[chosen_cnt] = 4;
+        chosen_cnt++;
+    }
+
+    /* 3) Hic eslesme yoksa graf kopuk kalmasin diye yayin yili en yakin aktif kitaba bagla (agirlik 7) */
+    if (chosen_cnt == 0) {
+        int best_id = -1;
+        int best_diff = INT_MAX;
+        for (int i = 0; i < count; i++) {
+            const Book *cand = books[i];
+            if (cand == NULL || cand->id == new_book->id ||
+                avl_search(avl_root, cand->id) == NULL) {
+                continue;
+            }
+            int diff = graph_abs_diff(cand->year, new_book->year);
+            if (best_id == -1 || diff < best_diff || (diff == best_diff && cand->id < best_id)) {
+                best_id = cand->id;
+                best_diff = diff;
+            }
+        }
+        if (best_id != -1) {
+            chosen_id[chosen_cnt] = best_id;
+            chosen_weight[chosen_cnt] = 7;
+            chosen_cnt++;
+        }
+    }
+
+    for (int i = 0; i < chosen_cnt; i++) {
+        graph_add_edge(g, new_book->id, chosen_id[i], chosen_weight[i]);
+    }
+
+    free(books);
+    return chosen_cnt;
 }
 
 static int reconstruct_path(const BookGraph *g, const int *parent, int start, int end,
