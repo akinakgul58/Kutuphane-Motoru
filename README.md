@@ -323,4 +323,4 @@ Bu proje, **Veri Yapıları ve Algoritmalar** dersi final teslimi kapsamında sa
 | Ad Soyad | Öğrenci No | Sorumlu Olduğu Modüller | Görev Alanı |
 | :--- | :---: | :--- | :--- |
 | **Akın Akgül** | `25120205018` | `avl.c`, `trie.c`, `stack_queue.c`, `sort_search.c` | AVL ağacı, çift Trie arama, Undo Stack, FIFO bekleme kuyruğu, MergeSort, 3-Way QuickSort, Binary Search ve iş kuralları |
-| **Fatih Göktürl** | `25120205017` | `graph.c`, `csv_io.c`, `benchmark.c`, `gui_main.c` | Ağırlıklı graf (BFS, Dijkstra, otomatik bağlama), 7 CSV atomik kalıcılık, ortak benchmark modülü, Win32 GUI ve rol/tema ekranları |
+| **Fatih Göktürk** | `25120205017` | `graph.c`, `csv_io.c`, `benchmark.c`, `gui_main.c` | Ağırlıklı graf (BFS, Dijkstra, otomatik bağlama), 7 CSV atomik kalıcılık, ortak benchmark modülü, Win32 GUI ve rol/tema ekranları |
